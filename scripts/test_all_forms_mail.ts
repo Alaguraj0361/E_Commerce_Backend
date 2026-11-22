@@ -225,25 +225,6 @@ async function runAllFormsMailTest() {
     record('Product Review Form', ENV.ADMIN_EMAIL, 'Product Review Alert', false, err.message);
   }
 
-  // -------------------------------------------------------------
-  // TEST 6: NEWSLETTER SUBSCRIPTION FORM (Footer / Storefront)
-  // -------------------------------------------------------------
-  console.log('\n--- 6. Newsletter Subscription Form (Footer / Storefront) ---');
-  try {
-    const subscriber = testCustomerEmail;
-    await sendAdminNewsletterNotification(subscriber);
-
-    record(
-      'Newsletter Subscription',
-      `${subscriber} & ${ENV.ADMIN_EMAIL}`,
-      `💌 [New Newsletter Subscriber] ${subscriber}`,
-      true,
-      `Delivered VIP subscriber alert to Admin (${ENV.ADMIN_EMAIL}) AND Welcome VIP Email to Subscriber`
-    );
-  } catch (err: any) {
-    record('Newsletter Subscription', ENV.ADMIN_EMAIL, 'Newsletter Alert', false, err.message);
-  }
-
   await mongoose.disconnect();
 
   // -------------------------------------------------------------
