@@ -4,6 +4,7 @@ import { StitchingMeasurement } from '../models/StitchingMeasurement.js';
 import { StitchingOrder } from '../models/StitchingOrder.js';
 import { sendSuccess, sendError } from '../utils/apiResponse.js';
 import { sendEmail } from '../config/mail.js';
+import { ENV } from '../config/env.js';
 
 // =========================================================================
 // 1. CATEGORY CONTROLLERS
@@ -472,7 +473,7 @@ export const bookStitchingService = async (
     // 5. Send notification email to admin
     try {
       await sendEmail({
-        to: process.env.ADMIN_EMAIL || 'support@nalmarafashion.com',
+        to: ENV.ADMIN_EMAIL || 'nalmarafashion@gmail.com',
         subject: `[New Stitching Order ${stitchingOrderNumber}] ${customerName} - ${categoryName || categorySlug}`,
         html: `
           <div style="font-family: serif; color: #1a1a1a; max-width: 600px; border: 1px solid #D4AF37; padding: 24px; border-radius: 12px; background: #FAF8F5;">

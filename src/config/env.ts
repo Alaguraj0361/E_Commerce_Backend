@@ -32,6 +32,7 @@ export const ENV = {
   SMTP_USER: process.env.SMTP_USER || 'nalmarafashion@gmail.com',
   SMTP_PASSWORD: process.env.SMTP_PASSWORD || '',
   EMAIL_FROM: process.env.EMAIL_FROM || 'nalmarafashion@gmail.com',
+  ADMIN_EMAIL: process.env.ADMIN_EMAIL || process.env.SMTP_USER || 'nalmarafashion@gmail.com',
   
   FRONTEND_URL: process.env.FRONTEND_URL || 'http://localhost:3000',
 };

@@ -13,6 +13,7 @@ import {
   sendWelcomeEmail,
   sendPasswordChangedEmail,
   sendPasswordResetEmail,
+  sendAdminNewCustomerNotification,
 } from '../services/mail.service.js';
 import { ENV } from '../config/env.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
@@ -51,9 +52,14 @@ export const register = async (
 
     setAuthCookies(res, accessToken, refreshToken);
 
-    // Send Welcome Email asynchronously
+    // Send Welcome Email asynchronously to customer
     sendWelcomeEmail(user).catch((err) => {
       console.error('[Email Error] Failed to send welcome email:', err);
+    });
+
+    // Alert Admin about new customer registration
+    sendAdminNewCustomerNotification(user).catch((err) => {
+      console.error('[Email Error] Failed to send admin new customer notification:', err);
     });
 
     sendSuccess(
@@ -109,9 +115,14 @@ export const login = async (
 
     setAuthCookies(res, accessToken, refreshToken);
 
-    // Send Welcome Email asynchronously
+    // Send Welcome Email asynchronously to customer
     sendWelcomeEmail(user).catch((err) => {
       console.error('[Email Error] Failed to send welcome email:', err);
+    });
+
+    // Alert Admin about new customer registration
+    sendAdminNewCustomerNotification(user).catch((err) => {
+      console.error('[Email Error] Failed to send admin new customer notification:', err);
     });
 
     sendSuccess(res, 'Login successful. Welcome back!', {

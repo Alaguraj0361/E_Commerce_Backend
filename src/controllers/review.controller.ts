@@ -4,6 +4,7 @@ import { Product } from '../models/Product.js';
 import { Order } from '../models/Order.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { sendSuccess, sendError } from '../utils/apiResponse.js';
+import { sendAdminReviewNotification } from '../services/mail.service.js';
 
 export const getPublicReviews = async (
   req: Request,
@@ -132,6 +133,12 @@ export const createReview = async (
     await product.save();
 
     const populated = await Review.findById(review._id).populate('user', 'firstName lastName avatar');
+
+    // Notify Admin about new product review
+    sendAdminReviewNotification(review, product, req.user).catch((err) => {
+      console.error('[Mail Service] Failed to send admin review alert:', err);
+    });
+
     sendSuccess(res, 'Review submitted successfully', populated, 201);
   } catch (error) {
     next(error);

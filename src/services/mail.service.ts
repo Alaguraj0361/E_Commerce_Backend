@@ -396,6 +396,11 @@ export async function sendOrderPlacedEmail(
     text,
     html,
   });
+
+  // Also alert Admin immediately
+  sendAdminOrderPlacedNotification(order).catch((err) => {
+    console.error('[Mail Service] Failed to send admin order alert:', err);
+  });
 }
 
 // ============================================================================
@@ -511,4 +516,279 @@ export async function sendOrderStatusUpdateEmail(
     text,
     html,
   });
+}
+
+// ============================================================================
+// 6. ADMIN ALERTS & NOTIFICATIONS
+// ============================================================================
+
+/**
+ * 6A. Alert Admin when a new customer order is placed (Prepaid / COD / Razorpay)
+ */
+export async function sendAdminOrderPlacedNotification(order: any): Promise<void> {
+  const adminEmail = ENV.ADMIN_EMAIL || 'nalmarafashion@gmail.com';
+  const customerName = order.shippingAddress?.fullName || order.user?.firstName || 'Valued Patron';
+  const customerPhone = order.shippingAddress?.phone || order.user?.phone || 'Not provided';
+  const customerEmail = order.shippingAddress?.email || order.user?.email || 'Not provided';
+  const paymentMethodLabel = order.paymentMethod === 'cod' ? 'Cash on Delivery (COD)' : order.paymentMethod?.toUpperCase() || 'Prepaid Online';
+
+  const itemsHtml = (order.items || [])
+    .map(
+      (item: any) => `
+        <tr>
+          <td style="padding: 10px 8px; border-bottom: 1px solid #EAE1D1; font-size: 13px; color: #23120B;">
+            <strong>${item.name}</strong>
+            ${item.sku ? `<br><span style="font-size: 10.5px; color: #7A6651;">SKU: ${item.sku}</span>` : ''}
+          </td>
+          <td align="center" style="padding: 10px 8px; border-bottom: 1px solid #EAE1D1; font-size: 13px; color: #5C4934;">
+            ${item.quantity}
+          </td>
+          <td align="right" style="padding: 10px 8px; border-bottom: 1px solid #EAE1D1; font-size: 13px; font-weight: bold; color: #760159;">
+            ₹${Number(item.price * item.quantity).toLocaleString('en-IN')}
+          </td>
+        </tr>
+      `
+    )
+    .join('');
+
+  const shippingAddr = order.shippingAddress;
+  const addressStr = shippingAddr
+    ? `${shippingAddr.fullName}, ${shippingAddr.addressLine1}${shippingAddr.addressLine2 ? ', ' + shippingAddr.addressLine2 : ''}, ${shippingAddr.city}, ${shippingAddr.state} - ${shippingAddr.postalCode}. Phone: ${shippingAddr.phone}`
+    : 'Provided at checkout';
+
+  const adminOrdersUrl = `${SITE_URL.replace(/:\d+$/, ':3001')}/orders`;
+
+  const html = getEmailShell(
+    `🚨 NEW ORDER RECEIVED: #${order.orderNumber}`,
+    `
+      <div style="text-align: center; margin-bottom: 20px;">
+        <span style="display: inline-block; padding: 6px 18px; border-radius: 50px; background-color: #FEF2F2; border: 1.5px solid #DC2626; color: #DC2626; font-size: 11px; font-weight: bold; letter-spacing: 0.15em; text-transform: uppercase;">
+          🚨 Action Required: New Order Placed
+        </span>
+        <h2 style="font-family: 'Georgia', serif; font-size: 22px; color: #280619; margin: 12px 0 4px 0;">
+          Order #${order.orderNumber} Received!
+        </h2>
+        <p style="margin: 0; font-size: 14px; color: #166534; font-weight: bold;">
+          Total Amount: ₹${Number(order.total).toLocaleString('en-IN')} (${paymentMethodLabel})
+        </p>
+      </div>
+
+      <!-- Customer Summary Box -->
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #FAF7F2; border: 1px solid #D4AF37; border-radius: 10px; margin-bottom: 16px; padding: 14px;">
+        <tr>
+          <td>
+            <p style="margin: 0 0 6px 0; font-size: 12px; color: #5C4934;">
+              <strong>Customer:</strong> ${customerName} &bull; <a href="mailto:${customerEmail}" style="color: #760159;">${customerEmail}</a> &bull; 📞 ${customerPhone}
+            </p>
+            <p style="margin: 0; font-size: 12px; color: #5C4934;">
+              <strong>Delivery Address:</strong> ${addressStr}
+            </p>
+          </td>
+        </tr>
+      </table>
+
+      <!-- Order Items -->
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 16px 0; border: 1px solid #D4AF37; border-radius: 10px; overflow: hidden;">
+        <thead>
+          <tr style="background-color: #760159; color: #FFE59E;">
+            <th align="left" style="padding: 10px 8px; font-size: 11px; text-transform: uppercase;">Item</th>
+            <th align="center" style="padding: 10px 8px; font-size: 11px; text-transform: uppercase;">Qty</th>
+            <th align="right" style="padding: 10px 8px; font-size: 11px; text-transform: uppercase;">Price</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${itemsHtml}
+        </tbody>
+      </table>
+
+      <div style="text-align: center; margin: 24px 0 10px 0;">
+        <a href="${adminOrdersUrl}" style="display: inline-block; background: linear-gradient(135deg, #760159 0%, #940270 100%); color: #FFE59E; text-decoration: none; font-size: 13px; font-weight: bold; letter-spacing: 0.1em; text-transform: uppercase; padding: 12px 30px; border-radius: 50px; border: 1px solid #D4AF37;">
+          Open Admin Orders Command Center →
+        </a>
+      </div>
+    `
+  );
+
+  await sendEmail({
+    to: adminEmail,
+    subject: `🚨 [NEW ORDER #${order.orderNumber}] ₹${Number(order.total).toLocaleString('en-IN')} - ${customerName}`,
+    text: `New Order #${order.orderNumber} received!\nCustomer: ${customerName} (${customerPhone})\nTotal: ₹${order.total}\nPayment: ${paymentMethodLabel}\nAddress: ${addressStr}`,
+    html,
+  });
+}
+
+/**
+ * 6B. Alert Admin when a new customer registers on the store
+ */
+export async function sendAdminNewCustomerNotification(user: any): Promise<void> {
+  const adminEmail = ENV.ADMIN_EMAIL || 'nalmarafashion@gmail.com';
+  const fullName = `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'New Patron';
+
+  const html = getEmailShell(
+    `✨ New Customer Registration: ${fullName}`,
+    `
+      <div style="text-align: center; margin-bottom: 20px;">
+        <span style="display: inline-block; padding: 6px 18px; border-radius: 50px; background-color: #FAF0F5; border: 1.5px solid #760159; color: #760159; font-size: 11px; font-weight: bold; letter-spacing: 0.15em; text-transform: uppercase;">
+          ✨ New Patron Registered
+        </span>
+        <h2 style="font-family: 'Georgia', serif; font-size: 20px; color: #280619; margin: 12px 0 4px 0;">
+          ${fullName} Joined Nalmara Fashion!
+        </h2>
+      </div>
+
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #FAF7F2; border: 1px solid #D4AF37; border-radius: 10px; padding: 18px;">
+        <tr>
+          <td>
+            <p style="margin: 0 0 8px 0; font-size: 13px; color: #23120B;">
+              <strong>Full Name:</strong> ${fullName}
+            </p>
+            <p style="margin: 0 0 8px 0; font-size: 13px; color: #23120B;">
+              <strong>Email:</strong> <a href="mailto:${user.email}" style="color: #760159;">${user.email}</a>
+            </p>
+            <p style="margin: 0 0 8px 0; font-size: 13px; color: #23120B;">
+              <strong>Phone:</strong> ${user.phone || 'Not provided'}
+            </p>
+            <p style="margin: 0; font-size: 13px; color: #23120B;">
+              <strong>Registered On:</strong> ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
+            </p>
+          </td>
+        </tr>
+      </table>
+    `
+  );
+
+  await sendEmail({
+    to: adminEmail,
+    subject: `✨ [New Customer] ${fullName} (${user.email}) registered`,
+    text: `New customer registered: ${fullName}\nEmail: ${user.email}\nPhone: ${user.phone || 'N/A'}`,
+    html,
+  });
+}
+
+/**
+ * 6C. Alert Admin when a customer writes a product review
+ */
+export async function sendAdminReviewNotification(review: any, product: any, user: any): Promise<void> {
+  const adminEmail = ENV.ADMIN_EMAIL || 'nalmarafashion@gmail.com';
+  const reviewerName = user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : 'Patron';
+
+  const html = getEmailShell(
+    `⭐ New Product Review: ${review.rating} Stars`,
+    `
+      <div style="text-align: center; margin-bottom: 20px;">
+        <span style="display: inline-block; padding: 6px 18px; border-radius: 50px; background-color: #FFFBEB; border: 1.5px solid #F59E0B; color: #B45309; font-size: 11px; font-weight: bold; letter-spacing: 0.15em; text-transform: uppercase;">
+          ★ ${review.rating} / 5 Stars Review
+        </span>
+        <h2 style="font-family: 'Georgia', serif; font-size: 20px; color: #280619; margin: 12px 0 4px 0;">
+          New Feedback for ${product?.name || 'Handloom Collection'}
+        </h2>
+      </div>
+
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #FAF7F2; border: 1px solid #D4AF37; border-radius: 10px; padding: 18px;">
+        <tr>
+          <td>
+            <p style="margin: 0 0 8px 0; font-size: 13px; color: #23120B;">
+              <strong>Product:</strong> ${product?.name || 'Product'} (SKU: ${product?.sku || 'N/A'})
+            </p>
+            <p style="margin: 0 0 8px 0; font-size: 13px; color: #23120B;">
+              <strong>Reviewer:</strong> ${reviewerName} (${user?.email || 'Verified Buyer'})
+            </p>
+            <p style="margin: 0 0 8px 0; font-size: 13px; color: #760159; font-weight: bold;">
+              "${review.title}"
+            </p>
+            <p style="margin: 0; font-size: 13px; color: #4A3B2C; font-style: italic;">
+              ${review.comment}
+            </p>
+          </td>
+        </tr>
+      </table>
+    `
+  );
+
+  await sendEmail({
+    to: adminEmail,
+    subject: `⭐ [New Review - ${review.rating}★] "${review.title}" on ${product?.name || 'Product'}`,
+    text: `New review on ${product?.name || 'Product'} by ${reviewerName}:\nRating: ${review.rating}/5\nTitle: ${review.title}\nComment: ${review.comment}`,
+    html,
+  });
+}
+
+/**
+ * 6D. Alert Admin and Welcome Subscriber for Newsletter
+ */
+export async function sendAdminNewsletterNotification(subscriberEmail: string): Promise<void> {
+  const adminEmail = ENV.ADMIN_EMAIL || 'nalmarafashion@gmail.com';
+
+  const html = getEmailShell(
+    `💌 New Newsletter Subscriber`,
+    `
+      <div style="text-align: center; margin-bottom: 20px;">
+        <span style="display: inline-block; padding: 6px 18px; border-radius: 50px; background-color: #FAF0F5; border: 1.5px solid #760159; color: #760159; font-size: 11px; font-weight: bold; letter-spacing: 0.15em; text-transform: uppercase;">
+          💌 VIP Club Newsletter Subscriber
+        </span>
+        <h2 style="font-family: 'Georgia', serif; font-size: 20px; color: #280619; margin: 12px 0 4px 0;">
+          New Subscriber Added!
+        </h2>
+      </div>
+
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #FAF7F2; border: 1px solid #D4AF37; border-radius: 10px; padding: 18px;">
+        <tr>
+          <td>
+            <p style="margin: 0 0 8px 0; font-size: 13px; color: #23120B;">
+              <strong>Email:</strong> <a href="mailto:${subscriberEmail}" style="color: #760159;">${subscriberEmail}</a>
+            </p>
+            <p style="margin: 0; font-size: 13px; color: #23120B;">
+              <strong>Subscribed On:</strong> ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
+            </p>
+          </td>
+        </tr>
+      </table>
+    `
+  );
+
+  await sendEmail({
+    to: adminEmail,
+    subject: `💌 [New Newsletter Subscriber] ${subscriberEmail}`,
+    text: `New subscriber joined Nalmara VIP newsletter: ${subscriberEmail}`,
+    html,
+  });
+
+  // Also send VIP Welcome email to the subscriber
+  try {
+    const subscriberHtml = getEmailShell(
+      `Welcome to Nalmara Couture Circle`,
+      `
+        <div style="text-align: center; margin-bottom: 20px;">
+          <span style="display: inline-block; padding: 6px 18px; border-radius: 50px; background-color: #FAF0F5; border: 1.5px solid #760159; color: #760159; font-size: 11px; font-weight: bold; letter-spacing: 0.15em; text-transform: uppercase;">
+            👑 Welcome to the Couture Circle
+          </span>
+          <h2 style="font-family: 'Georgia', serif; font-size: 22px; color: #280619; margin: 12px 0 4px 0;">
+            Thank You for Subscribing!
+          </h2>
+          <p style="margin: 0; font-size: 13px; color: #6E5A44;">
+            You are now part of our exclusive patron circle.
+          </p>
+        </div>
+
+        <p style="font-size: 13.5px; line-height: 1.6; color: #4A3B2C; margin-bottom: 20px;">
+          As a subscriber, you will receive private preview access to our handwoven Kanchipuram silk saree releases, bespoke festive collections, and atelier tailoring styling guides before public release.
+        </p>
+
+        <div style="text-align: center; margin: 28px 0 10px 0;">
+          <a href="${SITE_URL}/shop" style="display: inline-block; background: linear-gradient(135deg, #760159 0%, #940270 100%); color: #FFE59E; text-decoration: none; font-size: 13px; font-weight: bold; letter-spacing: 0.1em; text-transform: uppercase; padding: 14px 34px; border-radius: 50px; border: 1px solid #D4AF37;">
+            Explore Saree Collections →
+          </a>
+        </div>
+      `
+    );
+
+    await sendEmail({
+      to: subscriberEmail,
+      subject: `Welcome to Nalmara Fashion Couture Circle 👑`,
+      text: `Welcome to Nalmara Fashion! Thank you for subscribing to our exclusive updates.\nExplore our collections at: ${SITE_URL}/shop`,
+      html: subscriberHtml,
+    });
+  } catch (err) {
+    console.error('[Mail Service] Failed to send subscriber welcome email:', err);
+  }
 }
