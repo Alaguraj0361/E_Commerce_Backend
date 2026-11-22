@@ -96,9 +96,9 @@ export const calculateOrderTotals = async (
         it.price === 1
     );
 
-  // Shipping: Free delivery across India on orders >= ₹1,499 or test product, else standard shipping is ₹99
+  // Shipping: Free delivery across India on orders >= ₹2,999 or test product, else standard shipping is ₹99
   const shippingFee =
-    isOnlyTestProduct || subtotalAfterDiscount >= 1499 || subtotalAfterDiscount === 0 ? 0 : 99;
+    isOnlyTestProduct || subtotalAfterDiscount >= 2999 || subtotalAfterDiscount === 0 ? 0 : 99;
 
   // Tax: 0 for test product, else standard Indian 5% GST on discounted subtotal
   const tax = isOnlyTestProduct ? 0 : Math.round(subtotalAfterDiscount * 0.05 * 100) / 100;
