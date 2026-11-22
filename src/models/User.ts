@@ -46,7 +46,7 @@ const UserSchema = new Schema<IUser>(
     },
     password: {
       type: String,
-      minlength: 6,
+      minlength: 4,
       select: false,
     },
     role: {

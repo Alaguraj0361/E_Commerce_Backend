@@ -4,7 +4,7 @@ import { Product } from '../models/Product.js';
 import { User } from '../models/User.js';
 import { Category } from '../models/Category.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
-import { sendSuccess } from '../utils/apiResponse.js';
+import { sendSuccess, sendError } from '../utils/apiResponse.js';
 
 export const getDashboardStats = async (
   _req: AuthenticatedRequest,
@@ -105,3 +105,41 @@ export const getCustomers = async (
     next(error);
   }
 };
+
+export const deleteCustomer = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { id } = req.params;
+
+    const customer = await User.findById(id);
+    if (!customer) {
+      sendError(res, 'Customer account not found', 404);
+      return;
+    }
+
+    // Safety: Protect administrator accounts from deletion
+    if (customer.role === 'admin' || customer.email === 'admin@ecommerce.com') {
+      sendError(res, 'Administrator accounts cannot be deleted', 403);
+      return;
+    }
+
+    // Prevent deleting currently logged-in account
+    if (req.user?._id && req.user._id.toString() === id) {
+      sendError(res, 'Cannot delete currently logged-in account', 403);
+      return;
+    }
+
+    await User.findByIdAndDelete(id);
+
+    sendSuccess(
+      res,
+      `Customer "${customer.firstName} ${customer.lastName}" (${customer.email}) deleted successfully`
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
