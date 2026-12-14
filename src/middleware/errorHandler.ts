@@ -31,13 +31,17 @@ export const errorHandler = (
 
   // CastError (e.g. invalid ObjectId)
   if (err.name === 'CastError') {
-    sendError(res, `No matching order or record found for "${err.value}". Please check your details.`, 404);
+    sendError(res, 'Requested record was not found. Please check your details.', 404);
     return;
   }
 
   // Default error
   const statusCode = err.statusCode || err.status || 500;
-  const message = err.message || 'Internal server error';
+  const isProd = ENV.NODE_ENV === 'production';
+  const message =
+    isProd && statusCode >= 500
+      ? 'Internal server error'
+      : err.message || 'Internal server error';
   const errors = ENV.NODE_ENV === 'development' ? [err.stack] : [];
 
   sendError(res, message, statusCode, errors);

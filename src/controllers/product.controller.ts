@@ -4,6 +4,7 @@ import { Product } from '../models/Product.js';
 import { Category } from '../models/Category.js';
 import { Brand } from '../models/Brand.js';
 import { sendSuccess, sendError } from '../utils/apiResponse.js';
+import { escapeRegex } from '../middleware/sanitize.js';
 
 export const getProducts = async (
   req: Request,
@@ -37,12 +38,13 @@ export const getProducts = async (
       query.isActive = true;
     }
 
-    // Search query
+    // Search query (escaped to prevent ReDoS)
     if (search && typeof search === 'string' && search.trim() !== '') {
+      const safeSearch = escapeRegex(search);
       query.$or = [
-        { name: { $regex: search.trim(), $options: 'i' } },
-        { description: { $regex: search.trim(), $options: 'i' } },
-        { tags: { $in: [new RegExp(search.trim(), 'i')] } },
+        { name: { $regex: safeSearch, $options: 'i' } },
+        { description: { $regex: safeSearch, $options: 'i' } },
+        { tags: { $in: [new RegExp(safeSearch, 'i')] } },
       ];
     }
 

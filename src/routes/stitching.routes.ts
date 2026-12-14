@@ -15,12 +15,13 @@ import {
   bookStitchingService,
 } from '../controllers/stitching.controller.js';
 import { authenticate, requireAdmin } from '../middleware/auth.js';
+import { publicFormLimiter } from '../middleware/rateLimiter.js';
 
 const router = Router();
 
 // Public Customer Booking Routes
-router.post('/book', bookStitchingService);
-router.post('/public-booking', bookStitchingService);
+router.post('/book', publicFormLimiter, bookStitchingService);
+router.post('/public-booking', publicFormLimiter, bookStitchingService);
 
 // Category Routes
 router.get('/categories', getStitchingCategories);

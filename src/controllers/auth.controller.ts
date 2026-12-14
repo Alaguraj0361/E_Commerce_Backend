@@ -115,16 +115,6 @@ export const login = async (
 
     setAuthCookies(res, accessToken, refreshToken);
 
-    // Send Welcome Email asynchronously to customer
-    sendWelcomeEmail(user).catch((err) => {
-      console.error('[Email Error] Failed to send welcome email:', err);
-    });
-
-    // Alert Admin about new customer registration
-    sendAdminNewCustomerNotification(user).catch((err) => {
-      console.error('[Email Error] Failed to send admin new customer notification:', err);
-    });
-
     sendSuccess(res, 'Login successful. Welcome back!', {
       user: {
         id: user._id,

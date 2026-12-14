@@ -4,6 +4,21 @@ import { Order } from '../models/Order.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { sendSuccess, sendError } from '../utils/apiResponse.js';
 import { sendOrderStatusUpdateEmail } from '../services/mail.service.js';
+import { escapeRegex } from '../middleware/sanitize.js';
+
+function maskPhone(phone?: string): string {
+  if (!phone) return '';
+  const digits = phone.replace(/\s+/g, '');
+  if (digits.length <= 4) return '••••';
+  return `${'•'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+}
+
+function maskEmail(email?: string): string {
+  if (!email || !email.includes('@')) return '';
+  const [local, domain] = email.split('@');
+  if (!local) return `***@${domain}`;
+  return `${local[0]}***@${domain}`;
+}
 
 export const getUserOrders = async (
   req: AuthenticatedRequest,
@@ -76,18 +91,12 @@ export const trackOrderPublic = async (
     if (mongoose.Types.ObjectId.isValid(clean)) {
       query = { $or: [{ _id: clean }, { orderNumber: clean }] };
     } else {
-      query = { orderNumber: { $regex: new RegExp(`^${clean}$`, 'i') } };
+      query = { orderNumber: { $regex: new RegExp(`^${escapeRegex(clean, 60)}$`, 'i') } };
     }
 
-    let order = await Order.findOne(query).populate('items.product', 'name slug images price');
-
-    // If not found and search term is at least 4 characters, try partial order number match
-    if (!order && clean.length >= 4) {
-      const sanitized = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      order = await Order.findOne({
-        orderNumber: { $regex: new RegExp(sanitized, 'i') },
-      }).populate('items.product', 'name slug images price');
-    }
+    const order = await Order.findOne(query)
+      .select('-razorpaySignature -stripePaymentIntentId -stripeSessionId -razorpayPaymentDetails')
+      .populate('items.product', 'name slug images price');
 
     if (!order) {
       res.status(200).json({
@@ -98,7 +107,19 @@ export const trackOrderPublic = async (
       return;
     }
 
-    sendSuccess(res, 'Order tracking details retrieved successfully', order);
+    const safeOrder = order.toObject();
+    if (safeOrder.shippingAddress) {
+      safeOrder.shippingAddress = {
+        ...safeOrder.shippingAddress,
+        phone: maskPhone(safeOrder.shippingAddress.phone),
+        ...(safeOrder.shippingAddress.email ? { email: maskEmail(safeOrder.shippingAddress.email) } : {}),
+      };
+    }
+    if (safeOrder.guestEmail) {
+      safeOrder.guestEmail = maskEmail(safeOrder.guestEmail);
+    }
+
+    sendSuccess(res, 'Order tracking details retrieved successfully', safeOrder);
   } catch (error) {
     next(error);
   }
@@ -115,10 +136,11 @@ export const getAllOrders = async (
     const query: any = {};
     if (status) query.orderStatus = status;
     if (paymentStatus) query.paymentStatus = paymentStatus;
-    if (search) {
+    if (search && typeof search === 'string') {
+      const safeSearch = escapeRegex(search);
       query.$or = [
-        { orderNumber: { $regex: search, $options: 'i' } },
-        { 'shippingAddress.fullName': { $regex: search, $options: 'i' } },
+        { orderNumber: { $regex: safeSearch, $options: 'i' } },
+        { 'shippingAddress.fullName': { $regex: safeSearch, $options: 'i' } },
       ];
     }
 

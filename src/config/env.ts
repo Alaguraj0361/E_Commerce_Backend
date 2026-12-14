@@ -13,7 +13,7 @@ dotenv.config({ path: path.resolve(process.cwd(), 'backend/.env') });
 export const ENV = {
   PORT: process.env.PORT ? parseInt(process.env.PORT, 10) : 5000,
   NODE_ENV: process.env.NODE_ENV || 'development',
-  MONGODB_URI: process.env.MONGODB_URI || 'mongodb+srv://alaguraj259_db_user:dxaSZ5Kv8Sy6d9pX@cluster0.rbrrsfv.mongodb.net/ecommerce?retryWrites=true&w=majority',
+  MONGODB_URI: process.env.MONGODB_URI || '',
   
   JWT_SECRET: process.env.JWT_SECRET || 'super_secret_jwt_key_ecommerce_2026_default',
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
@@ -35,4 +35,28 @@ export const ENV = {
   ADMIN_EMAIL: process.env.ADMIN_EMAIL || process.env.SMTP_USER || 'nalmarafashion@gmail.com',
   
   FRONTEND_URL: process.env.FRONTEND_URL || 'http://localhost:3000',
+  ADMIN_URL: process.env.ADMIN_URL || '',
 };
+
+export function validateSecurityEnv(): void {
+  if (!ENV.MONGODB_URI) {
+    const msg = '[Security Error] MONGODB_URI environment variable is missing.';
+    if (ENV.NODE_ENV === 'production') {
+      throw new Error(msg);
+    }
+    console.warn(msg);
+  }
+
+  const weakDefaults = [
+    'super_secret_jwt_key_ecommerce_2026_default',
+    'super_secret_refresh_jwt_key_ecommerce_2026_default',
+  ];
+  if (
+    weakDefaults.includes(ENV.JWT_SECRET) ||
+    weakDefaults.includes(ENV.JWT_REFRESH_SECRET)
+  ) {
+    console.warn(
+      '[Security Warning] Placeholder JWT secrets detected. Set strong random JWT_SECRET and JWT_REFRESH_SECRET in environment variables.'
+    );
+  }
+}

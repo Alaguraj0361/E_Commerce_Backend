@@ -10,11 +10,12 @@ import {
 } from '../controllers/order.controller.js';
 import { authenticate, requireAdmin } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
+import { trackOrderLimiter } from '../middleware/rateLimiter.js';
 import { updateOrderStatusSchema } from '../validators/order.validator.js';
 
 const router = Router();
 
-router.get('/track/:identifier', trackOrderPublic);
+router.get('/track/:identifier', trackOrderLimiter, trackOrderPublic);
 router.get('/', authenticate, getUserOrders);
 router.get('/:id', authenticate, getOrderById);
 
