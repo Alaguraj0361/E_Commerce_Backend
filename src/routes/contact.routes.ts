@@ -69,7 +69,7 @@ router.post('/enquiry', publicFormLimiter, async (req: Request, res: Response) =
           <p>Dear ${safeNameHtml},</p>
           <p>Thank you for reaching out to NALMARA FASHION. Our bespoke styling concierge has received your enquiry regarding <strong>${safeTypeHtml}</strong>.</p>
           <p>A senior designer or dedicated stylist will review your request and get in touch with you within <strong>24 business hours</strong>.</p>
-          <p>If your enquiry is urgent or you wish to schedule a private video consultation, please contact our concierge team at <strong style="color: #760159;">6383163609  |  7871207631</strong>.</p>
+          <p>If your enquiry is urgent or you wish to schedule a private video consultation, please contact our concierge team at <strong style="color: #760159;">7871207631 (Boutique &amp; Orders)  |  6383163609 (Custom Stitching)</strong>.</p>
           <br/>
           <p style="font-style: italic; color: #555;">With royal regards,<br/><strong>The NALMARA FASHION Concierge Team</strong></p>
         </div>
