@@ -26,7 +26,7 @@ import adminRoutes from './routes/admin.routes.js';
 import uploadRoutes from './routes/upload.routes.js';
 import contactRoutes from './routes/contact.routes.js';
 import stitchingRoutes from './routes/stitching.routes.js';
-import { handleStripeWebhook, handleRazorpayWebhook } from './controllers/webhook.controller.js';
+import { handleRazorpayWebhook } from './controllers/webhook.controller.js';
 
 
 const app = express();
@@ -74,14 +74,7 @@ if (ENV.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
 
-// 1. Stripe Webhook: MUST receive raw buffer, before express.json()
-app.post(
-  '/api/payments/webhook',
-  express.raw({ type: 'application/json' }),
-  handleStripeWebhook
-);
-
-// 2. Razorpay Webhook: Receives raw buffer for HMAC SHA256 signature verification
+// Razorpay Webhook: Receives raw buffer for HMAC SHA256 signature verification
 app.post(
   '/api/payments/razorpay/webhook',
   express.raw({ type: '*/*' }),

@@ -1,8 +1,6 @@
 import { Router } from 'express';
 import {
   getOrderSummary,
-  createCheckoutSession,
-  createPaymentIntent,
   createRazorpayOrder,
   verifyRazorpayPayment,
   createCodOrder,
@@ -14,11 +12,7 @@ const router = Router();
 // Order Summary
 router.post('/summary', optionalAuth, getOrderSummary);
 
-// Stripe Checkout (International Cards)
-router.post('/create-checkout-session', authenticate, createCheckoutSession);
-router.post('/create-payment-intent', optionalAuth, createPaymentIntent);
-
-// Razorpay Checkout (UPI - GPay, PhonePe, Paytm, QR, Net Banking, Domestic Cards)
+// Razorpay Checkout (UPI - GPay, PhonePe, Paytm, QR, Net Banking, Cards)
 router.post('/razorpay/create-order', authenticate, createRazorpayOrder);
 router.post('/razorpay/verify-payment', authenticate, verifyRazorpayPayment);
 

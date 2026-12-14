@@ -22,7 +22,7 @@ export const createOrderSchema = z.object({
     country: z.string().min(1),
   }).optional(),
   couponCode: z.string().optional(),
-  paymentMethod: z.string().default('stripe'),
+  paymentMethod: z.string().default('razorpay'),
 });
 
 export const updateOrderStatusSchema = z.object({

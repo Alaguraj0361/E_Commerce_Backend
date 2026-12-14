@@ -158,7 +158,7 @@ const OrderSchema = new Schema<IOrder>(
     shippingFee: { type: Number, default: 0, min: 0 },
     tax: { type: Number, default: 0, min: 0 },
     total: { type: Number, required: true, min: 0 },
-    paymentMethod: { type: String, default: 'stripe' },
+    paymentMethod: { type: String, default: 'razorpay' },
     paymentStatus: {
       type: String,
       enum: ['Pending', 'Authorized', 'Paid', 'Failed', 'Refunded', 'Partially Refunded'],
