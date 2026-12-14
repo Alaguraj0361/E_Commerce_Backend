@@ -33,11 +33,14 @@ export interface IOrderRefund {
 export interface IOrder extends Document {
   _id: mongoose.Types.ObjectId;
   orderNumber: string;
-  user: mongoose.Types.ObjectId;
+  user?: mongoose.Types.ObjectId;
+  isGuest?: boolean;
+  guestEmail?: string;
   items: IOrderItem[];
   shippingAddress: {
     fullName: string;
     phone: string;
+    email?: string;
     addressLine1: string;
     addressLine2?: string;
     city: string;
@@ -128,13 +131,25 @@ const OrderSchema = new Schema<IOrder>(
     user: {
       type: Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
+      required: false,
       index: true,
+    },
+    isGuest: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    guestEmail: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: '',
     },
     items: [OrderItemSchema],
     shippingAddress: {
       fullName: { type: String, required: true },
       phone: { type: String, required: true },
+      email: { type: String, default: '' },
       addressLine1: { type: String, required: true },
       addressLine2: { type: String, default: '' },
       city: { type: String, required: true },

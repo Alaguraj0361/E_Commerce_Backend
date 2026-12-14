@@ -5,18 +5,18 @@ import {
   verifyRazorpayPayment,
   createCodOrder,
 } from '../controllers/checkout.controller.js';
-import { authenticate, optionalAuth } from '../middleware/auth.js';
+import { optionalAuth } from '../middleware/auth.js';
 
 const router = Router();
 
 // Order Summary
 router.post('/summary', optionalAuth, getOrderSummary);
 
-// Razorpay Checkout (UPI - GPay, PhonePe, Paytm, QR, Net Banking, Cards)
-router.post('/razorpay/create-order', authenticate, createRazorpayOrder);
-router.post('/razorpay/verify-payment', authenticate, verifyRazorpayPayment);
+// Razorpay Checkout (UPI - GPay, PhonePe, Paytm, QR, Net Banking, Cards) — supports logged-in & guest checkout
+router.post('/razorpay/create-order', optionalAuth, createRazorpayOrder);
+router.post('/razorpay/verify-payment', optionalAuth, verifyRazorpayPayment);
 
-// Cash on Delivery (COD)
-router.post('/cod/create-order', authenticate, createCodOrder);
+// Cash on Delivery (COD) — supports logged-in & guest checkout
+router.post('/cod/create-order', optionalAuth, createCodOrder);
 
 export default router;

@@ -190,7 +190,7 @@ async function fulfillOrderOnce(
         {
           $inc: {
             usedCount: 1,
-            [`userUsages.${updatedOrder.user}`]: 1,
+            ...(updatedOrder.user ? { [`userUsages.${updatedOrder.user}`]: 1 } : {}),
           },
         }
       );

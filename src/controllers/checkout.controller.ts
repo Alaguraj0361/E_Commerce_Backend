@@ -325,20 +325,30 @@ export const createRazorpayOrder = async (
   try {
     const { items, shippingAddress, billingAddress, couponCode } = req.body;
 
-    if (!req.user) {
-      sendError(res, 'Authentication required to proceed with checkout', 401);
-      return;
-    }
-
     if (!items || !Array.isArray(items) || items.length === 0) {
       sendError(res, 'Cart is empty', 400);
       return;
     }
 
-    if (!shippingAddress || !shippingAddress.fullName || !shippingAddress.phone || !shippingAddress.addressLine1) {
+    if (
+      !shippingAddress ||
+      !shippingAddress.fullName ||
+      !shippingAddress.phone ||
+      !shippingAddress.addressLine1 ||
+      !shippingAddress.city ||
+      !shippingAddress.state ||
+      !shippingAddress.postalCode
+    ) {
       sendError(res, 'Incomplete shipping address provided', 400);
       return;
     }
+
+    const rawGuestEmail = req.body.guestEmail || shippingAddress.email || '';
+    const guestEmail = typeof rawGuestEmail === 'string' ? rawGuestEmail.trim() : '';
+    const normalizedShipping = {
+      ...shippingAddress,
+      email: guestEmail || req.user?.email || '',
+    };
 
     const { verifiedItems, subtotal, discount, shippingFee, tax, total } =
       await calculateOrderTotals(items, couponCode);
@@ -348,13 +358,15 @@ export const createRazorpayOrder = async (
     const randStr = Math.floor(1000 + Math.random() * 9000).toString();
     const orderNumber = `ORD-${dateStr}-${randStr}`;
 
-    // Create Order with 'Pending' status
+    // Create Order with 'Pending' status (supports both authenticated and guest orders)
     const order = await Order.create({
       orderNumber,
-      user: req.user._id,
+      user: req.user?._id,
+      isGuest: !req.user,
+      guestEmail: !req.user ? guestEmail : '',
       items: verifiedItems,
-      shippingAddress,
-      billingAddress: billingAddress || shippingAddress,
+      shippingAddress: normalizedShipping,
+      billingAddress: billingAddress || normalizedShipping,
       subtotal,
       discount,
       couponCode: couponCode || '',
@@ -384,7 +396,7 @@ export const createRazorpayOrder = async (
           notes: {
             orderId: order._id.toString(),
             orderNumber: order.orderNumber,
-            userId: req.user._id.toString(),
+            userId: req.user?._id.toString() || 'guest',
           },
         });
         razorpayOrderId = rzpOrder.id;
@@ -406,8 +418,10 @@ export const createRazorpayOrder = async (
       isConfigured: isRazorpayConfigured,
       isTestMode: isRazorpayTestMode,
       customer: {
-        name: shippingAddress.fullName || `${req.user.firstName} ${req.user.lastName}`.trim(),
-        email: req.user.email,
+        name:
+          shippingAddress.fullName ||
+          (req.user ? `${req.user.firstName} ${req.user.lastName}`.trim() : 'Guest Customer'),
+        email: req.user?.email || guestEmail || '',
         phone: shippingAddress.phone,
       },
     });
@@ -491,9 +505,12 @@ export const verifyRazorpayPayment = async (
         await decrementInventoryAtomic(updatedOrder.items);
       }
 
-      // Clear cart
+      // Clear cart (authenticated user or guest session)
+      const guestSessionId = req.headers['x-guest-id'] ? String(req.headers['x-guest-id']) : '';
       if (req.user) {
         await Cart.findOneAndUpdate({ user: req.user._id }, { items: [] });
+      } else if (guestSessionId) {
+        await Cart.findOneAndUpdate({ sessionId: guestSessionId }, { items: [] });
       }
 
       // Record coupon usage
@@ -503,14 +520,16 @@ export const verifyRazorpayPayment = async (
           {
             $inc: {
               usedCount: 1,
-              [`userUsages.${updatedOrder.user}`]: 1,
+              ...(updatedOrder.user ? { [`userUsages.${updatedOrder.user}`]: 1 } : {}),
             },
           }
         );
       }
 
       // Send Order Placed confirmation email
-      sendOrderPlacedEmail(updatedOrder, req.user?.email).catch((err) => {
+      const recipientEmail =
+        req.user?.email || updatedOrder.guestEmail || updatedOrder.shippingAddress?.email;
+      sendOrderPlacedEmail(updatedOrder, recipientEmail).catch((err) => {
         console.error('[Email Error] Failed to send order confirmation email for verified Razorpay order:', err);
       });
     }
@@ -536,20 +555,30 @@ export const createCodOrder = async (
   try {
     const { items, shippingAddress, billingAddress, couponCode } = req.body;
 
-    if (!req.user) {
-      sendError(res, 'Authentication required to proceed with checkout', 401);
-      return;
-    }
-
     if (!items || !Array.isArray(items) || items.length === 0) {
       sendError(res, 'Cart is empty', 400);
       return;
     }
 
-    if (!shippingAddress || !shippingAddress.fullName || !shippingAddress.phone || !shippingAddress.addressLine1) {
+    if (
+      !shippingAddress ||
+      !shippingAddress.fullName ||
+      !shippingAddress.phone ||
+      !shippingAddress.addressLine1 ||
+      !shippingAddress.city ||
+      !shippingAddress.state ||
+      !shippingAddress.postalCode
+    ) {
       sendError(res, 'Incomplete shipping address provided', 400);
       return;
     }
+
+    const rawGuestEmail = req.body.guestEmail || shippingAddress.email || '';
+    const guestEmail = typeof rawGuestEmail === 'string' ? rawGuestEmail.trim() : '';
+    const normalizedShipping = {
+      ...shippingAddress,
+      email: guestEmail || req.user?.email || '',
+    };
 
     const { verifiedItems, subtotal, discount, shippingFee, tax, total } =
       await calculateOrderTotals(items, couponCode);
@@ -569,10 +598,12 @@ export const createCodOrder = async (
     try {
       order = await Order.create({
         orderNumber,
-        user: req.user._id,
+        user: req.user?._id,
+        isGuest: !req.user,
+        guestEmail: !req.user ? guestEmail : '',
         items: verifiedItems,
-        shippingAddress,
-        billingAddress: billingAddress || shippingAddress,
+        shippingAddress: normalizedShipping,
+        billingAddress: billingAddress || normalizedShipping,
         subtotal,
         discount,
         couponCode: couponCode || '',
@@ -597,11 +628,30 @@ export const createCodOrder = async (
       throw orderCreateErr;
     }
 
-    // Clear cart
-    await Cart.findOneAndUpdate({ user: req.user._id }, { items: [] });
+    // Clear cart (authenticated user or guest session)
+    const guestSessionId = req.headers['x-guest-id'] ? String(req.headers['x-guest-id']) : '';
+    if (req.user) {
+      await Cart.findOneAndUpdate({ user: req.user._id }, { items: [] });
+    } else if (guestSessionId) {
+      await Cart.findOneAndUpdate({ sessionId: guestSessionId }, { items: [] });
+    }
+
+    // Record coupon usage
+    if (order.couponCode) {
+      await Coupon.findOneAndUpdate(
+        { code: order.couponCode },
+        {
+          $inc: {
+            usedCount: 1,
+            ...(order.user ? { [`userUsages.${order.user}`]: 1 } : {}),
+          },
+        }
+      );
+    }
 
     // Send Order Placed confirmation email
-    sendOrderPlacedEmail(order, req.user.email).catch((err) => {
+    const recipientEmail = req.user?.email || guestEmail || undefined;
+    sendOrderPlacedEmail(order, recipientEmail).catch((err) => {
       console.error('[Email Error] Failed to send order placed email for COD order:', err);
     });
 
