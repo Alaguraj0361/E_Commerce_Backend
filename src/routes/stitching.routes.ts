@@ -14,6 +14,12 @@ import {
   deleteStitchingOrder,
   bookStitchingService,
 } from '../controllers/stitching.controller.js';
+import {
+  getStitchingGallery,
+  createStitchingGalleryItem,
+  updateStitchingGalleryItem,
+  deleteStitchingGalleryItem,
+} from '../controllers/stitchingGallery.controller.js';
 import { authenticate, requireAdmin } from '../middleware/auth.js';
 import { publicFormLimiter } from '../middleware/rateLimiter.js';
 
@@ -40,5 +46,11 @@ router.get('/dispatch-orders', authenticate, requireAdmin, getStitchingOrders);
 router.post('/dispatch-orders', authenticate, requireAdmin, createStitchingOrder);
 router.put('/dispatch-orders/:id', authenticate, requireAdmin, updateStitchingOrder);
 router.delete('/dispatch-orders/:id', authenticate, requireAdmin, deleteStitchingOrder);
+
+// Stitching Gallery Routes
+router.get('/gallery', getStitchingGallery);
+router.post('/gallery', authenticate, requireAdmin, createStitchingGalleryItem);
+router.put('/gallery/:id', authenticate, requireAdmin, updateStitchingGalleryItem);
+router.delete('/gallery/:id', authenticate, requireAdmin, deleteStitchingGalleryItem);
 
 export default router;
