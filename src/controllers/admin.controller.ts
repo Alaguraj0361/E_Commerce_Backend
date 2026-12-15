@@ -3,8 +3,12 @@ import { Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
 import { User, UserRole } from '../models/User.js';
 import { Category } from '../models/Category.js';
+import { Expense } from '../models/Expense.js';
+import { SareePurchase } from '../models/SareePurchase.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { sendSuccess, sendError } from '../utils/apiResponse.js';
+
+const round2 = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
 
 const VALID_ROLES: UserRole[] = ['admin', 'manager', 'cashier', 'tailor', 'customer'];
 
@@ -25,6 +29,8 @@ export const getDashboardStats = async (
       paidOrders,
       recentOrders,
       categories,
+      allExpenses,
+      allDressPurchases,
     ] = await Promise.all([
       Order.countDocuments(),
       User.countDocuments({ role: 'customer' }),
@@ -37,14 +43,54 @@ export const getDashboardStats = async (
         .sort({ createdAt: -1 })
         .limit(6),
       Category.find({ isActive: true }).select('name slug'),
+      Expense.find()
+        .select('title category amount expenseDate paymentMethod paidTo createdAt')
+        .sort({ expenseDate: -1, createdAt: -1 }),
+      SareePurchase.find()
+        .select('dealerName billNumber purchaseDate totalQuantity totalAmount amountPaid balanceDue paymentStatus paymentMethod createdAt')
+        .sort({ purchaseDate: -1, createdAt: -1 }),
     ]);
 
-    // Total Revenue
+    // Total Revenue & Expenses
     const totalRevenue = paidOrders.reduce((sum, order) => sum + (order.total || 0), 0);
 
-    // Sales over last 7 days
-    const last7Days: { date: string; sales: number; orders: number }[] = [];
     const now = new Date();
+    const todayStr = now.toISOString().slice(0, 10);
+    const monthPrefix = now.toISOString().slice(0, 7);
+
+    let otherExpensesTotal = 0;
+    let otherExpensesMonth = 0;
+    let otherExpensesToday = 0;
+
+    for (const exp of allExpenses) {
+      const amt = Number(exp.amount) || 0;
+      otherExpensesTotal += amt;
+      if (exp.expenseDate?.startsWith(monthPrefix)) otherExpensesMonth += amt;
+      if (exp.expenseDate === todayStr) otherExpensesToday += amt;
+    }
+
+    let dressPurchaseTotal = 0;
+    let dressPurchaseMonth = 0;
+    let dressPurchaseToday = 0;
+    let dealerBalanceDue = 0;
+    let totalPurchasedPieces = 0;
+
+    for (const pur of allDressPurchases) {
+      const amt = Number(pur.totalAmount) || 0;
+      dressPurchaseTotal += amt;
+      if (pur.purchaseDate?.startsWith(monthPrefix)) dressPurchaseMonth += amt;
+      if (pur.purchaseDate === todayStr) dressPurchaseToday += amt;
+      dealerBalanceDue += Number(pur.balanceDue) || 0;
+      totalPurchasedPieces += Number(pur.totalQuantity) || 0;
+    }
+
+    const totalExpenses = round2(otherExpensesTotal + dressPurchaseTotal);
+    const thisMonthExpenses = round2(otherExpensesMonth + dressPurchaseMonth);
+    const todayExpenses = round2(otherExpensesToday + dressPurchaseToday);
+    const netCashFlow = round2(totalRevenue - totalExpenses);
+
+    // Sales & Expenses over last 7 days
+    const last7Days: { date: string; sales: number; expenses: number; orders: number }[] = [];
 
     for (let i = 6; i >= 0; i--) {
       const d = new Date();
@@ -61,9 +107,17 @@ export const getDashboardStats = async (
       });
       const daySales = dayOrders.reduce((sum, o) => sum + (o.total || 0), 0);
 
+      const dayOtherExpenses = allExpenses
+        .filter((e) => e.expenseDate === dateStr)
+        .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+      const dayDressExpenses = allDressPurchases
+        .filter((p) => p.purchaseDate === dateStr)
+        .reduce((sum, p) => sum + (Number(p.totalAmount) || 0), 0);
+
       last7Days.push({
         date: dateStr,
-        sales: Math.round(daySales * 100) / 100,
+        sales: round2(daySales),
+        expenses: round2(dayOtherExpenses + dayDressExpenses),
         orders: dayOrders.length,
       });
     }
@@ -76,16 +130,28 @@ export const getDashboardStats = async (
 
     sendSuccess(res, 'Admin analytics retrieved successfully', {
       metrics: {
-        totalRevenue: Math.round(totalRevenue * 100) / 100,
+        totalRevenue: round2(totalRevenue),
         totalOrders,
         totalCustomers,
         totalProducts,
         pendingOrders,
         lowStockCount: lowStockProducts.length,
+        totalExpenses,
+        thisMonthExpenses,
+        todayExpenses,
+        otherExpensesTotal: round2(otherExpensesTotal),
+        otherExpensesMonth: round2(otherExpensesMonth),
+        dressPurchaseTotal: round2(dressPurchaseTotal),
+        dressPurchaseMonth: round2(dressPurchaseMonth),
+        dealerBalanceDue: round2(dealerBalanceDue),
+        totalPurchasedPieces,
+        netCashFlow,
       },
       lowStockProducts,
       salesChart: last7Days,
       recentOrders,
+      recentExpenses: allExpenses.slice(0, 5),
+      recentDressPurchases: allDressPurchases.slice(0, 5),
       topProducts,
       categoriesCount: categories.length,
     });
