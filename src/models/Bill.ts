@@ -10,6 +10,9 @@ export interface IBillItem {
   itemType: BillItemType;
   productId?: mongoose.Types.ObjectId | string;
   sku?: string;
+  variantId?: string;
+  variantSku?: string;
+  variantLabel?: string;
   name: string;
   quantity: number;
   unitPrice: number;
@@ -55,6 +58,21 @@ const BillItemSchema = new Schema<IBillItem>(
       ref: 'Product',
     },
     sku: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    variantId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    variantSku: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    variantLabel: {
       type: String,
       trim: true,
       default: '',

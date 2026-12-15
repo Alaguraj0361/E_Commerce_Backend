@@ -103,6 +103,9 @@ export const createBill = async (
         itemType,
         productId: validProductId,
         sku: typeof raw?.sku === 'string' ? raw.sku.trim() : '',
+        variantId: typeof raw?.variantId === 'string' ? raw.variantId.trim() : '',
+        variantSku: typeof raw?.variantSku === 'string' ? raw.variantSku.trim() : '',
+        variantLabel: typeof raw?.variantLabel === 'string' ? raw.variantLabel.trim() : '',
         name,
         quantity,
         unitPrice: round2(unitPrice),
@@ -175,16 +178,26 @@ export const createBill = async (
       cashierRole: req.user.role,
     });
 
-    // Safely decrement stock for linked product items
+    // Safely decrement stock (both variant-level when selected and top-level)
     await Promise.all(
       normalizedItems
         .filter((it) => it.itemType === 'product' && it.productId)
-        .map((it) =>
-          Product.updateOne(
+        .map(async (it) => {
+          if (it.variantSku) {
+            await Product.updateOne(
+              {
+                _id: it.productId,
+                'variants.sku': it.variantSku,
+                'variants.stock': { $gte: it.quantity },
+              },
+              { $inc: { 'variants.$.stock': -it.quantity } }
+            );
+          }
+          await Product.updateOne(
             { _id: it.productId, stock: { $gte: it.quantity } },
             { $inc: { stock: -it.quantity } }
-          )
-        )
+          );
+        })
     );
 
     sendSuccess(
@@ -319,19 +332,64 @@ export const voidBill = async (
     invoice.paymentStatus = 'Voided';
     await invoice.save();
 
-    // Restore stock for linked product items
+    // Restore stock for linked product items (variant + top-level)
     await Promise.all(
       invoice.items
         .filter((it) => it.itemType === 'product' && it.productId)
-        .map((it) =>
-          Product.updateOne(
+        .map(async (it) => {
+          if (it.variantSku) {
+            await Product.updateOne(
+              { _id: it.productId, 'variants.sku': it.variantSku },
+              { $inc: { 'variants.$.stock': it.quantity } }
+            );
+          }
+          await Product.updateOne(
             { _id: it.productId },
             { $inc: { stock: it.quantity } }
-          )
-        )
+          );
+        })
     );
 
     sendSuccess(res, `Invoice ${invoice.invoiceNumber} has been voided`, { invoice });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deleteBill = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const invoice = await Bill.findById(id);
+    if (!invoice) {
+      sendError(res, 'Invoice not found.', 404);
+      return;
+    }
+
+    if (invoice.paymentStatus !== 'Voided') {
+      await Promise.all(
+        invoice.items
+          .filter((it) => it.itemType === 'product' && it.productId)
+          .map(async (it) => {
+            if (it.variantSku) {
+              await Product.updateOne(
+                { _id: it.productId, 'variants.sku': it.variantSku },
+                { $inc: { 'variants.$.stock': it.quantity } }
+              );
+            }
+            await Product.updateOne(
+              { _id: it.productId },
+              { $inc: { stock: it.quantity } }
+            );
+          })
+      );
+    }
+
+    await Bill.findByIdAndDelete(id);
+    sendSuccess(res, `Invoice ${invoice.invoiceNumber} permanently deleted`);
   } catch (error) {
     next(error);
   }

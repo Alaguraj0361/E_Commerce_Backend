@@ -4,6 +4,7 @@ import {
   getBills,
   getBillById,
   voidBill,
+  deleteBill,
 } from '../controllers/billing.controller.js';
 import { authenticate, requireRoles } from '../middleware/auth.js';
 
@@ -13,5 +14,6 @@ router.get('/invoices', authenticate, requireRoles('admin', 'manager', 'cashier'
 router.get('/invoices/:id', authenticate, requireRoles('admin', 'manager', 'cashier'), getBillById);
 router.post('/invoices', authenticate, requireRoles('admin', 'manager', 'cashier'), createBill);
 router.patch('/invoices/:id/void', authenticate, requireRoles('admin', 'manager'), voidBill);
+router.delete('/invoices/:id', authenticate, requireRoles('admin', 'manager'), deleteBill);
 
 export default router;
