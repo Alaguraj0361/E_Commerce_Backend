@@ -28,6 +28,7 @@ import uploadRoutes from './routes/upload.routes.js';
 import contactRoutes from './routes/contact.routes.js';
 import stitchingRoutes from './routes/stitching.routes.js';
 import billingRoutes from './routes/billing.routes.js';
+import expenseRoutes from './routes/expense.routes.js';
 import { handleRazorpayWebhook } from './controllers/webhook.controller.js';
 
 
@@ -140,6 +141,7 @@ app.use('/api/upload', uploadRoutes);
 app.use('/api/contact', contactRoutes);
 app.use('/api/stitching', stitchingRoutes);
 app.use('/api/billing', billingRoutes);
+app.use('/api/expenses', expenseRoutes);
 
 // 404 Handler
 app.use((req: Request, res: Response) => {

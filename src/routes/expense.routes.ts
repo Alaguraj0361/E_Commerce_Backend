@@ -1,0 +1,30 @@
+import { Router } from 'express';
+import {
+  getExpenses,
+  createExpense,
+  updateExpense,
+  deleteExpense,
+} from '../controllers/expense.controller.js';
+import {
+  getSareePurchases,
+  createSareePurchase,
+  updateSareePurchase,
+  deleteSareePurchase,
+} from '../controllers/sareePurchase.controller.js';
+import { authenticate, requireRoles } from '../middleware/auth.js';
+
+const router = Router();
+
+// Saree Purchase Expenses (mounted before /:id routes)
+router.get('/saree-purchases', authenticate, requireRoles('admin', 'manager', 'cashier'), getSareePurchases);
+router.post('/saree-purchases', authenticate, requireRoles('admin', 'manager', 'cashier'), createSareePurchase);
+router.put('/saree-purchases/:id', authenticate, requireRoles('admin', 'manager'), updateSareePurchase);
+router.delete('/saree-purchases/:id', authenticate, requireRoles('admin', 'manager'), deleteSareePurchase);
+
+// Other Expenses
+router.get('/', authenticate, requireRoles('admin', 'manager', 'cashier'), getExpenses);
+router.post('/', authenticate, requireRoles('admin', 'manager', 'cashier'), createExpense);
+router.put('/:id', authenticate, requireRoles('admin', 'manager'), updateExpense);
+router.delete('/:id', authenticate, requireRoles('admin', 'manager'), deleteExpense);
+
+export default router;
