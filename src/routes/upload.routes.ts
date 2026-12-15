@@ -4,11 +4,11 @@ import {
   uploadSingleImage,
   uploadMultipleImages,
 } from '../controllers/upload.controller.js';
-import { authenticate, requireAdmin } from '../middleware/auth.js';
+import { authenticate, requireRoles } from '../middleware/auth.js';
 
 const router = Router();
 
-router.post('/single', authenticate, requireAdmin, uploadMiddleware.single('image'), uploadSingleImage);
-router.post('/multiple', authenticate, requireAdmin, uploadMiddleware.array('images', 10), uploadMultipleImages);
+router.post('/single', authenticate, requireRoles('admin', 'manager', 'tailor'), uploadMiddleware.single('image'), uploadSingleImage);
+router.post('/multiple', authenticate, requireRoles('admin', 'manager', 'tailor'), uploadMiddleware.array('images', 10), uploadMultipleImages);
 
 export default router;

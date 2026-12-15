@@ -1,0 +1,338 @@
+import { Response, NextFunction } from 'express';
+import mongoose from 'mongoose';
+import {
+  Bill,
+  BillDiscountType,
+  BillItemType,
+  BillPaymentMethod,
+  IBillItem,
+} from '../models/Bill.js';
+import { Product } from '../models/Product.js';
+import { AuthenticatedRequest } from '../middleware/auth.js';
+import { sendError, sendSuccess } from '../utils/apiResponse.js';
+
+const round2 = (num: number): number => Math.round(num * 100) / 100;
+const escapeRegex = (str: string): string => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const generateNextInvoiceNumber = async (): Promise<string> => {
+  const year = new Date().getFullYear();
+  const prefix = `NF-${year}-`;
+  const latest = await Bill.findOne({
+    invoiceNumber: { $regex: `^${prefix}` },
+  })
+    .sort({ createdAt: -1 })
+    .select('invoiceNumber')
+    .lean();
+
+  let nextSeq = 1;
+  if (latest?.invoiceNumber) {
+    const tail = latest.invoiceNumber.replace(prefix, '');
+    const parsed = parseInt(tail, 10);
+    if (!Number.isNaN(parsed) && parsed >= 1) {
+      nextSeq = parsed + 1;
+    }
+  } else {
+    const count = await Bill.countDocuments();
+    nextSeq = count + 1;
+  }
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = `${prefix}${String(nextSeq + attempt).padStart(4, '0')}`;
+    const exists = await Bill.exists({ invoiceNumber: candidate });
+    if (!exists) return candidate;
+  }
+
+  return `${prefix}${Date.now().toString().slice(-6)}`;
+};
+
+export const createBill = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      sendError(res, 'Authentication required.', 401);
+      return;
+    }
+
+    const {
+      customerName,
+      customerPhone,
+      customerEmail,
+      customerGstin,
+      items,
+      discountType,
+      discountValue,
+      taxRate,
+      paymentMethod,
+      amountReceived,
+      paymentStatus,
+      notes,
+    } = req.body;
+
+    if (!Array.isArray(items) || items.length === 0) {
+      sendError(res, 'Please add at least one item to generate a bill.', 400);
+      return;
+    }
+
+    const normalizedItems: IBillItem[] = [];
+    for (const raw of items) {
+      const name = typeof raw?.name === 'string' ? raw.name.trim() : '';
+      const quantity = Number(raw?.quantity);
+      const unitPrice = Number(raw?.unitPrice);
+      const itemType: BillItemType =
+        raw?.itemType === 'stitching' || raw?.itemType === 'custom'
+          ? raw.itemType
+          : 'product';
+
+      if (!name || Number.isNaN(quantity) || quantity < 1 || Number.isNaN(unitPrice) || unitPrice < 0) {
+        sendError(res, 'Each bill item must have a valid name, quantity >= 1, and unit price >= 0.', 400);
+        return;
+      }
+
+      const lineTotal = round2(quantity * unitPrice);
+      const validProductId =
+        itemType === 'product' &&
+        typeof raw?.productId === 'string' &&
+        mongoose.Types.ObjectId.isValid(raw.productId)
+          ? raw.productId
+          : undefined;
+
+      normalizedItems.push({
+        itemType,
+        productId: validProductId,
+        sku: typeof raw?.sku === 'string' ? raw.sku.trim() : '',
+        name,
+        quantity,
+        unitPrice: round2(unitPrice),
+        lineTotal,
+      });
+    }
+
+    const subtotal = round2(
+      normalizedItems.reduce((acc, item) => acc + item.lineTotal, 0)
+    );
+
+    const safeDiscountType: BillDiscountType =
+      discountType === 'percent' ? 'percent' : 'flat';
+    const rawDiscountVal = Math.max(0, Number(discountValue) || 0);
+    const discountAmount =
+      safeDiscountType === 'percent'
+        ? round2((subtotal * Math.min(100, rawDiscountVal)) / 100)
+        : round2(Math.min(subtotal, rawDiscountVal));
+
+    const taxableAmount = round2(Math.max(0, subtotal - discountAmount));
+    const safeTaxRate = Math.min(28, Math.max(0, Number(taxRate) || 0));
+    const taxAmount = round2((taxableAmount * safeTaxRate) / 100);
+    const grandTotal = round2(taxableAmount + taxAmount);
+
+    const allowedPayments: BillPaymentMethod[] = ['Cash', 'UPI', 'Card', 'Split'];
+    const safePaymentMethod: BillPaymentMethod = allowedPayments.includes(paymentMethod)
+      ? paymentMethod
+      : 'Cash';
+
+    const parsedReceived = Number(amountReceived);
+    const safeAmountReceived =
+      safePaymentMethod === 'Cash' && !Number.isNaN(parsedReceived) && parsedReceived > 0
+        ? round2(parsedReceived)
+        : grandTotal;
+
+    const changeDue =
+      safePaymentMethod === 'Cash'
+        ? round2(Math.max(0, safeAmountReceived - grandTotal))
+        : 0;
+
+    const safeStatus = paymentStatus === 'Pending' ? 'Pending' : 'Paid';
+    const invoiceNumber = await generateNextInvoiceNumber();
+
+    const bill = await Bill.create({
+      invoiceNumber,
+      customerName:
+        typeof customerName === 'string' && customerName.trim()
+          ? customerName.trim()
+          : 'Walk-in Customer',
+      customerPhone: typeof customerPhone === 'string' ? customerPhone.trim() : '',
+      customerEmail:
+        typeof customerEmail === 'string' ? customerEmail.trim().toLowerCase() : '',
+      customerGstin:
+        typeof customerGstin === 'string' ? customerGstin.trim().toUpperCase() : '',
+      items: normalizedItems,
+      subtotal,
+      discountType: safeDiscountType,
+      discountValue: rawDiscountVal,
+      discountAmount,
+      taxRate: safeTaxRate,
+      taxAmount,
+      grandTotal,
+      paymentMethod: safePaymentMethod,
+      amountReceived: safeAmountReceived,
+      changeDue,
+      paymentStatus: safeStatus,
+      notes: typeof notes === 'string' ? notes.trim() : '',
+      cashier: req.user._id,
+      cashierName: `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim() || req.user.email,
+      cashierRole: req.user.role,
+    });
+
+    // Safely decrement stock for linked product items
+    await Promise.all(
+      normalizedItems
+        .filter((it) => it.itemType === 'product' && it.productId)
+        .map((it) =>
+          Product.updateOne(
+            { _id: it.productId, stock: { $gte: it.quantity } },
+            { $inc: { stock: -it.quantity } }
+          )
+        )
+    );
+
+    sendSuccess(
+      res,
+      `Invoice ${bill.invoiceNumber} generated successfully`,
+      { invoice: bill },
+      201
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getBills = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const paymentMethod =
+      typeof req.query.paymentMethod === 'string' ? req.query.paymentMethod.trim() : '';
+    const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+    const todayOnly = req.query.todayOnly === 'true';
+
+    const query: Record<string, any> = {};
+
+    if (search) {
+      const safe = new RegExp(escapeRegex(search), 'i');
+      query.$or = [
+        { invoiceNumber: safe },
+        { customerName: safe },
+        { customerPhone: safe },
+        { cashierName: safe },
+      ];
+    }
+
+    if (paymentMethod && paymentMethod !== 'all') {
+      query.paymentMethod = paymentMethod;
+    }
+
+    if (status && status !== 'all') {
+      query.paymentStatus = status;
+    }
+
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    if (todayOnly) {
+      query.createdAt = { $gte: startOfToday };
+    }
+
+    const [invoices, allNonVoidedBills] = await Promise.all([
+      Bill.find(query).sort({ createdAt: -1 }).limit(200),
+      Bill.find({ paymentStatus: { $ne: 'Voided' } }).select(
+        'grandTotal paymentMethod createdAt'
+      ),
+    ]);
+
+    let todayTotal = 0;
+    let todayCount = 0;
+    let cashTotal = 0;
+    let upiCardTotal = 0;
+    let allTimeTotal = 0;
+
+    for (const b of allNonVoidedBills) {
+      const total = b.grandTotal || 0;
+      allTimeTotal += total;
+      if (b.createdAt && new Date(b.createdAt) >= startOfToday) {
+        todayTotal += total;
+        todayCount += 1;
+        if (b.paymentMethod === 'Cash') {
+          cashTotal += total;
+        } else {
+          upiCardTotal += total;
+        }
+      }
+    }
+
+    sendSuccess(res, 'Billing invoices retrieved successfully', {
+      invoices,
+      summary: {
+        todayTotal: round2(todayTotal),
+        todayCount,
+        cashTotal: round2(cashTotal),
+        upiCardTotal: round2(upiCardTotal),
+        allTimeTotal: round2(allTimeTotal),
+        totalInvoices: allNonVoidedBills.length,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getBillById = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const invoice = await Bill.findById(id);
+    if (!invoice) {
+      sendError(res, 'Invoice not found.', 404);
+      return;
+    }
+    sendSuccess(res, 'Invoice retrieved successfully', { invoice });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const voidBill = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const invoice = await Bill.findById(id);
+    if (!invoice) {
+      sendError(res, 'Invoice not found.', 404);
+      return;
+    }
+
+    if (invoice.paymentStatus === 'Voided') {
+      sendError(res, 'Invoice is already voided.', 400);
+      return;
+    }
+
+    invoice.paymentStatus = 'Voided';
+    await invoice.save();
+
+    // Restore stock for linked product items
+    await Promise.all(
+      invoice.items
+        .filter((it) => it.itemType === 'product' && it.productId)
+        .map((it) =>
+          Product.updateOne(
+            { _id: it.productId },
+            { $inc: { stock: it.quantity } }
+          )
+        )
+    );
+
+    sendSuccess(res, `Invoice ${invoice.invoiceNumber} has been voided`, { invoice });
+  } catch (error) {
+    next(error);
+  }
+};

@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { verifyAccessToken, TokenPayload } from '../utils/jwt.js';
-import { User, IUser } from '../models/User.js';
+import { User, IUser, UserRole } from '../models/User.js';
 import { sendError } from '../utils/apiResponse.js';
 
 export interface AuthenticatedRequest extends Request {
@@ -38,6 +38,11 @@ export const authenticate = async (
       return;
     }
 
+    if (user.isActive === false) {
+      sendError(res, 'This account has been deactivated. Please contact an administrator.', 403);
+      return;
+    }
+
     req.user = user;
     req.tokenPayload = payload;
     next();
@@ -71,6 +76,24 @@ export const optionalAuth = async (
     // Continue as guest
   }
   next();
+};
+
+export const requireRoles = (...allowedRoles: UserRole[]) => {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      sendError(res, 'Authentication required. Please log in.', 401);
+      return;
+    }
+    if (req.user.role === 'customer') {
+      sendError(res, 'Access denied. Customer accounts are not allowed in the Admin Panel.', 403);
+      return;
+    }
+    if (!allowedRoles.includes(req.user.role)) {
+      sendError(res, 'Access denied. Your role does not have permission for this action.', 403);
+      return;
+    }
+    next();
+  };
 };
 
 export const requireAdmin = (

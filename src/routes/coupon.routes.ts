@@ -6,7 +6,7 @@ import {
   updateCoupon,
   deleteCoupon,
 } from '../controllers/coupon.controller.js';
-import { authenticate, optionalAuth, requireAdmin } from '../middleware/auth.js';
+import { authenticate, optionalAuth, requireRoles } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import {
   validateCouponSchema,
@@ -18,9 +18,9 @@ const router = Router();
 router.post('/validate', optionalAuth, validate(validateCouponSchema), validateCoupon);
 
 // Admin routes
-router.get('/', authenticate, requireAdmin, getAllCoupons);
-router.post('/', authenticate, requireAdmin, validate(createCouponSchema), createCoupon);
-router.put('/:id', authenticate, requireAdmin, updateCoupon);
-router.delete('/:id', authenticate, requireAdmin, deleteCoupon);
+router.get('/', authenticate, requireRoles('admin', 'manager'), getAllCoupons);
+router.post('/', authenticate, requireRoles('admin', 'manager'), validate(createCouponSchema), createCoupon);
+router.put('/:id', authenticate, requireRoles('admin', 'manager'), updateCoupon);
+router.delete('/:id', authenticate, requireRoles('admin', 'manager'), deleteCoupon);
 
 export default router;

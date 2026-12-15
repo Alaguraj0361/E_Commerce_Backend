@@ -1,6 +1,9 @@
 import mongoose, { Document, Schema } from 'mongoose';
 import bcrypt from 'bcryptjs';
 
+export type UserRole = 'customer' | 'admin' | 'manager' | 'cashier' | 'tailor';
+export const ADMIN_PANEL_ROLES: UserRole[] = ['admin', 'manager', 'cashier', 'tailor'];
+
 export interface IUser extends Document {
   _id: mongoose.Types.ObjectId;
   firstName: string;
@@ -8,7 +11,8 @@ export interface IUser extends Document {
   email: string;
   phone?: string;
   password?: string;
-  role: 'customer' | 'admin';
+  role: UserRole;
+  isActive: boolean;
   isEmailVerified: boolean;
   avatar?: string;
   resetPasswordToken?: string;
@@ -51,8 +55,13 @@ const UserSchema = new Schema<IUser>(
     },
     role: {
       type: String,
-      enum: ['customer', 'admin'],
+      enum: ['customer', 'admin', 'manager', 'cashier', 'tailor'],
       default: 'customer',
+      index: true,
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
       index: true,
     },
     isEmailVerified: {

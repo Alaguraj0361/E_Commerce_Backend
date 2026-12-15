@@ -1,10 +1,11 @@
 import jwt, { SignOptions } from 'jsonwebtoken';
 import { Response } from 'express';
 import { ENV } from '../config/env.js';
+import { UserRole } from '../models/User.js';
 
 export interface TokenPayload {
   userId: string;
-  role: 'customer' | 'admin';
+  role: UserRole;
   email: string;
 }
 

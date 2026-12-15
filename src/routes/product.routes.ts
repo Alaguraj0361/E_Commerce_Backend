@@ -9,7 +9,7 @@ import {
   updateProduct,
   deleteProduct,
 } from '../controllers/product.controller.js';
-import { authenticate, requireAdmin } from '../middleware/auth.js';
+import { authenticate, requireRoles } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import {
   createProductSchema,
@@ -25,8 +25,8 @@ router.get('/:id', getProductById);
 router.get('/:id/related', getRelatedProducts);
 
 // Admin routes
-router.post('/', authenticate, requireAdmin, validate(createProductSchema), createProduct);
-router.put('/:id', authenticate, requireAdmin, validate(updateProductSchema), updateProduct);
-router.delete('/:id', authenticate, requireAdmin, deleteProduct);
+router.post('/', authenticate, requireRoles('admin', 'manager'), validate(createProductSchema), createProduct);
+router.put('/:id', authenticate, requireRoles('admin', 'manager'), validate(updateProductSchema), updateProduct);
+router.delete('/:id', authenticate, requireRoles('admin', 'manager'), deleteProduct);
 
 export default router;

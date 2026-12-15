@@ -1,11 +1,24 @@
 import { Router } from 'express';
-import { getDashboardStats, getCustomers, deleteCustomer } from '../controllers/admin.controller.js';
-import { authenticate, requireAdmin } from '../middleware/auth.js';
+import {
+  getDashboardStats,
+  getCustomers,
+  deleteCustomer,
+  getAllUsers,
+  createUser,
+  updateUser,
+  deleteUser,
+} from '../controllers/admin.controller.js';
+import { authenticate, requireAdmin, requireRoles } from '../middleware/auth.js';
 
 const router = Router();
 
-router.get('/analytics', authenticate, requireAdmin, getDashboardStats);
-router.get('/customers', authenticate, requireAdmin, getCustomers);
+router.get('/analytics', authenticate, requireRoles('admin', 'manager'), getDashboardStats);
+router.get('/customers', authenticate, requireRoles('admin', 'manager'), getCustomers);
 router.delete('/customers/:id', authenticate, requireAdmin, deleteCustomer);
+
+router.get('/users', authenticate, requireRoles('admin', 'manager'), getAllUsers);
+router.post('/users', authenticate, requireRoles('admin', 'manager'), createUser);
+router.put('/users/:id', authenticate, requireRoles('admin', 'manager'), updateUser);
+router.delete('/users/:id', authenticate, requireAdmin, deleteUser);
 
 export default router;

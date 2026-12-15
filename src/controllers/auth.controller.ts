@@ -73,6 +73,7 @@ export const register = async (
           email: user.email,
           phone: user.phone,
           role: user.role,
+          isActive: user.isActive !== false,
           avatar: user.avatar,
         },
         token: accessToken,
@@ -95,6 +96,11 @@ export const login = async (
     const user = await User.findOne({ email: email.toLowerCase() }).select('+password');
     if (!user) {
       sendError(res, 'Invalid email or password', 401);
+      return;
+    }
+
+    if (user.isActive === false) {
+      sendError(res, 'This account has been deactivated. Please contact an administrator.', 403);
       return;
     }
 
@@ -157,6 +163,7 @@ export const getMe = async (
       email: req.user.email,
       phone: req.user.phone,
       role: req.user.role,
+      isActive: req.user.isActive !== false,
       avatar: req.user.avatar,
       createdAt: req.user.createdAt,
     },

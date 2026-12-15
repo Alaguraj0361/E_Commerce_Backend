@@ -1,10 +1,14 @@
 import { Response, NextFunction } from 'express';
 import { Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
-import { User } from '../models/User.js';
+import { User, UserRole } from '../models/User.js';
 import { Category } from '../models/Category.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { sendSuccess, sendError } from '../utils/apiResponse.js';
+
+const VALID_ROLES: UserRole[] = ['admin', 'manager', 'cashier', 'tailor', 'customer'];
+
+const escapeRegex = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export const getDashboardStats = async (
   _req: AuthenticatedRequest,
@@ -137,6 +141,246 @@ export const deleteCustomer = async (
     sendSuccess(
       res,
       `Customer "${customer.firstName} ${customer.lastName}" (${customer.email}) deleted successfully`
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getAllUsers = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const roleFilter = typeof req.query.role === 'string' ? req.query.role.trim() : '';
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+
+    const query: Record<string, any> = {};
+    if (roleFilter && roleFilter !== 'all' && VALID_ROLES.includes(roleFilter as UserRole)) {
+      query.role = roleFilter;
+    }
+
+    if (search) {
+      const safeSearch = new RegExp(escapeRegex(search), 'i');
+      query.$or = [
+        { firstName: safeSearch },
+        { lastName: safeSearch },
+        { email: safeSearch },
+        { phone: safeSearch },
+      ];
+    }
+
+    const [users, roleAgg] = await Promise.all([
+      User.find(query).select('-password').sort({ createdAt: -1 }),
+      User.aggregate<{ _id: UserRole; count: number }>([
+        { $group: { _id: '$role', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const counts: Record<UserRole, number> = {
+      admin: 0,
+      manager: 0,
+      cashier: 0,
+      tailor: 0,
+      customer: 0,
+    };
+    for (const row of roleAgg) {
+      if (row._id && row._id in counts) {
+        counts[row._id] = row.count;
+      }
+    }
+
+    sendSuccess(res, 'Users retrieved successfully', {
+      users,
+      counts,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const createUser = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { firstName, lastName, email, phone, password, role, isActive } = req.body;
+
+    if (!firstName?.trim() || !lastName?.trim() || !email?.trim() || !password) {
+      sendError(res, 'First name, last name, email, and password are required.', 400);
+      return;
+    }
+
+    if (typeof password !== 'string' || password.length < 6) {
+      sendError(res, 'Password must be at least 6 characters long.', 400);
+      return;
+    }
+
+    const requestedRole = (role || 'customer') as UserRole;
+    if (!VALID_ROLES.includes(requestedRole)) {
+      sendError(res, 'Invalid role specified.', 400);
+      return;
+    }
+
+    if (
+      req.user?.role === 'manager' &&
+      (requestedRole === 'admin' || requestedRole === 'manager')
+    ) {
+      sendError(res, 'Managers can only create Cashier, Tailor, or Customer accounts.', 403);
+      return;
+    }
+
+    const normalizedEmail = email.toLowerCase().trim();
+    const existing = await User.findOne({ email: normalizedEmail });
+    if (existing) {
+      sendError(res, 'An account with this email already exists.', 409);
+      return;
+    }
+
+    const user = await User.create({
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
+      email: normalizedEmail,
+      phone: phone?.trim() || '',
+      password,
+      role: requestedRole,
+      isActive: isActive !== false,
+      isEmailVerified: true,
+    });
+
+    const sanitizedUser = await User.findById(user._id).select('-password');
+    sendSuccess(
+      res,
+      `User "${user.firstName} ${user.lastName}" (${user.role}) created successfully`,
+      { user: sanitizedUser },
+      201
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateUser = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const { firstName, lastName, email, phone, role, isActive, password } = req.body;
+
+    const user = await User.findById(id).select('+password');
+    if (!user) {
+      sendError(res, 'User account not found.', 404);
+      return;
+    }
+
+    if (
+      req.user?.role === 'manager' &&
+      (user.role === 'admin' || user.role === 'manager')
+    ) {
+      sendError(res, 'Managers cannot modify Administrator or Manager accounts.', 403);
+      return;
+    }
+
+    const isSelf = req.user?._id?.toString() === user._id.toString();
+
+    if (role !== undefined) {
+      if (!VALID_ROLES.includes(role as UserRole)) {
+        sendError(res, 'Invalid role specified.', 400);
+        return;
+      }
+      if (req.user?.role === 'manager' && (role === 'admin' || role === 'manager')) {
+        sendError(res, 'Managers cannot assign Administrator or Manager roles.', 403);
+        return;
+      }
+      if (isSelf && user.role === 'admin' && role !== 'admin') {
+        sendError(res, 'You cannot remove your own Administrator role.', 400);
+        return;
+      }
+      user.role = role as UserRole;
+    }
+
+    if (isActive !== undefined) {
+      if (isSelf && isActive === false) {
+        sendError(res, 'You cannot deactivate your own account.', 400);
+        return;
+      }
+      user.isActive = Boolean(isActive);
+    }
+
+    if (email !== undefined && email.toLowerCase().trim() !== user.email) {
+      const normalizedEmail = email.toLowerCase().trim();
+      const dup = await User.findOne({ email: normalizedEmail, _id: { $ne: user._id } });
+      if (dup) {
+        sendError(res, 'Another account is already using this email address.', 409);
+        return;
+      }
+      user.email = normalizedEmail;
+    }
+
+    if (firstName !== undefined && firstName.trim()) {
+      user.firstName = firstName.trim();
+    }
+    if (lastName !== undefined && lastName.trim()) {
+      user.lastName = lastName.trim();
+    }
+    if (phone !== undefined) {
+      user.phone = phone.trim();
+    }
+    if (password && typeof password === 'string' && password.trim().length > 0) {
+      if (password.length < 6) {
+        sendError(res, 'New password must be at least 6 characters long.', 400);
+        return;
+      }
+      user.password = password;
+    }
+
+    await user.save();
+    const updatedUser = await User.findById(user._id).select('-password');
+    sendSuccess(res, 'User account updated successfully', { user: updatedUser });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deleteUser = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const target = await User.findById(id);
+
+    if (!target) {
+      sendError(res, 'User account not found.', 404);
+      return;
+    }
+
+    if (req.user?._id && req.user._id.toString() === id) {
+      sendError(res, 'You cannot delete your own active account.', 403);
+      return;
+    }
+
+    if (target.role === 'admin') {
+      const activeAdmins = await User.countDocuments({
+        role: 'admin',
+        isActive: { $ne: false },
+        _id: { $ne: target._id },
+      });
+      if (activeAdmins === 0) {
+        sendError(res, 'Cannot delete the last remaining active Administrator account.', 403);
+        return;
+      }
+    }
+
+    await User.findByIdAndDelete(id);
+    sendSuccess(
+      res,
+      `User "${target.firstName} ${target.lastName}" (${target.email}) deleted successfully`
     );
   } catch (error) {
     next(error);
