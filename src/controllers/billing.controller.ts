@@ -45,6 +45,84 @@ const generateNextInvoiceNumber = async (): Promise<string> => {
   return `${prefix}${Date.now().toString().slice(-6)}`;
 };
 
+const adjustVariantAndProductStock = async (
+  productId: mongoose.Types.ObjectId | string,
+  variantId: string | undefined,
+  variantSku: string | undefined,
+  delta: number
+): Promise<void> => {
+  const qty = Math.abs(delta);
+  if (!qty) return;
+
+  const isDecrement = delta < 0;
+  const hasValidVariantId = Boolean(variantId && mongoose.Types.ObjectId.isValid(variantId));
+  const variantObjectId = hasValidVariantId ? new mongoose.Types.ObjectId(variantId) : null;
+  const cleanSku = typeof variantSku === 'string' ? variantSku.trim() : '';
+
+  let variantUpdated = false;
+
+  if (variantObjectId || cleanSku) {
+    const matchers: Array<{ elem: Record<string, any>; arr: Record<string, any> }> = [];
+    if (variantObjectId) {
+      matchers.push({
+        elem: { _id: variantObjectId },
+        arr: { 'v._id': variantObjectId },
+      });
+    }
+    if (cleanSku) {
+      matchers.push({
+        elem: { sku: cleanSku },
+        arr: { 'v.sku': cleanSku },
+      });
+    }
+
+    for (const matcher of matchers) {
+      const elemQuery = isDecrement
+        ? { ...matcher.elem, stock: { $gte: qty } }
+        : matcher.elem;
+      const arrFilter = isDecrement
+        ? { ...matcher.arr, 'v.stock': { $gte: qty } }
+        : matcher.arr;
+
+      const res = await Product.updateOne(
+        {
+          _id: productId,
+          variants: { $elemMatch: elemQuery },
+        },
+        { $inc: { 'variants.$[v].stock': delta } },
+        { arrayFilters: [arrFilter] }
+      );
+
+      if (res.modifiedCount > 0) {
+        variantUpdated = true;
+        break;
+      }
+    }
+  }
+
+  // Keep top-level stock synced with variant stocks when product has variants,
+  // or update top-level stock directly for single-SKU products.
+  const prod = await Product.findById(productId).select('stock variants.stock').lean();
+  if (!prod) return;
+
+  if (Array.isArray(prod.variants) && prod.variants.length > 0) {
+    const syncedTotal = prod.variants.reduce(
+      (sum, v) => sum + Math.max(0, Number(v.stock) || 0),
+      0
+    );
+    await Product.updateOne({ _id: productId }, { $set: { stock: syncedTotal } });
+  } else if (!variantUpdated) {
+    if (isDecrement) {
+      await Product.updateOne(
+        { _id: productId, stock: { $gte: qty } },
+        { $inc: { stock: -qty } }
+      );
+    } else {
+      await Product.updateOne({ _id: productId }, { $inc: { stock: qty } });
+    }
+  }
+};
+
 export const createBill = async (
   req: AuthenticatedRequest,
   res: Response,
@@ -209,27 +287,18 @@ export const createBill = async (
       cashierRole: req.user.role,
     });
 
-    // Safely decrement stock (both variant-level when selected and top-level)
-    await Promise.all(
-      normalizedItems
-        .filter((it) => it.itemType === 'product' && it.productId)
-        .map(async (it) => {
-          if (it.variantSku) {
-            await Product.updateOne(
-              {
-                _id: it.productId,
-                'variants.sku': it.variantSku,
-                'variants.stock': { $gte: it.quantity },
-              },
-              { $inc: { 'variants.$.stock': -it.quantity } }
-            );
-          }
-          await Product.updateOne(
-            { _id: it.productId, stock: { $gte: it.quantity } },
-            { $inc: { stock: -it.quantity } }
-          );
-        })
-    );
+    // Safely decrement stock on the exact selected variant (using $elemMatch + arrayFilters)
+    // and sync top-level product stock
+    for (const it of normalizedItems) {
+      if (it.itemType === 'product' && it.productId) {
+        await adjustVariantAndProductStock(
+          it.productId,
+          it.variantId,
+          it.variantSku,
+          -it.quantity
+        );
+      }
+    }
 
     sendSuccess(
       res,
@@ -363,23 +432,17 @@ export const voidBill = async (
     invoice.paymentStatus = 'Voided';
     await invoice.save();
 
-    // Restore stock for linked product items (variant + top-level)
-    await Promise.all(
-      invoice.items
-        .filter((it) => it.itemType === 'product' && it.productId)
-        .map(async (it) => {
-          if (it.variantSku) {
-            await Product.updateOne(
-              { _id: it.productId, 'variants.sku': it.variantSku },
-              { $inc: { 'variants.$.stock': it.quantity } }
-            );
-          }
-          await Product.updateOne(
-            { _id: it.productId },
-            { $inc: { stock: it.quantity } }
-          );
-        })
-    );
+    // Restore stock for linked product items (exact variant + top-level sync)
+    for (const it of invoice.items) {
+      if (it.itemType === 'product' && it.productId) {
+        await adjustVariantAndProductStock(
+          it.productId,
+          it.variantId,
+          it.variantSku,
+          it.quantity
+        );
+      }
+    }
 
     sendSuccess(res, `Invoice ${invoice.invoiceNumber} has been voided`, { invoice });
   } catch (error) {
@@ -401,22 +464,16 @@ export const deleteBill = async (
     }
 
     if (invoice.paymentStatus !== 'Voided') {
-      await Promise.all(
-        invoice.items
-          .filter((it) => it.itemType === 'product' && it.productId)
-          .map(async (it) => {
-            if (it.variantSku) {
-              await Product.updateOne(
-                { _id: it.productId, 'variants.sku': it.variantSku },
-                { $inc: { 'variants.$.stock': it.quantity } }
-              );
-            }
-            await Product.updateOne(
-              { _id: it.productId },
-              { $inc: { stock: it.quantity } }
-            );
-          })
-      );
+      for (const it of invoice.items) {
+        if (it.itemType === 'product' && it.productId) {
+          await adjustVariantAndProductStock(
+            it.productId,
+            it.variantId,
+            it.variantSku,
+            it.quantity
+          );
+        }
+      }
     }
 
     await Bill.findByIdAndDelete(id);
