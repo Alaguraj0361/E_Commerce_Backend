@@ -16,6 +16,7 @@ export interface IBillItem {
   name: string;
   quantity: number;
   unitPrice: number;
+  costPrice?: number;
   lineTotal: number;
 }
 
@@ -90,6 +91,10 @@ const BillItemSchema = new Schema<IBillItem>(
     unitPrice: {
       type: Number,
       required: true,
+      min: 0,
+    },
+    costPrice: {
+      type: Number,
       min: 0,
     },
     lineTotal: {

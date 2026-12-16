@@ -56,6 +56,7 @@ export const calculateOrderTotals = async (
       name,
       image,
       price,
+      costPrice: Number(product.costPrice) || 0,
       quantity: item.quantity,
       sku,
       attributes,

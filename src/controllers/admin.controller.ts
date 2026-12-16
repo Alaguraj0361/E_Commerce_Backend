@@ -1,5 +1,7 @@
 import { Response, NextFunction } from 'express';
+import mongoose from 'mongoose';
 import { Order } from '../models/Order.js';
+import { Bill } from '../models/Bill.js';
 import { Product } from '../models/Product.js';
 import { User, UserRole } from '../models/User.js';
 import { Category } from '../models/Category.js';
@@ -448,6 +450,330 @@ export const deleteUser = async (
       res,
       `User "${target.firstName} ${target.lastName}" (${target.email}) deleted successfully`
     );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getProfitReport = async (
+  _req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const [allProducts, allOrders, allBills] = await Promise.all([
+      Product.find()
+        .populate('category', 'name slug')
+        .select('name slug sku price compareAtPrice costPrice stock category images isActive createdAt')
+        .sort({ createdAt: -1 })
+        .lean(),
+      Order.find()
+        .populate('user', 'firstName lastName email')
+        .sort({ createdAt: -1 })
+        .lean(),
+      Bill.find().sort({ createdAt: -1 }).lean(),
+    ]);
+
+    const productById = new Map<string, any>();
+    const productBySku = new Map<string, any>();
+
+    for (const prod of allProducts) {
+      productById.set(prod._id.toString(), prod);
+      if (prod.sku) {
+        productBySku.set(String(prod.sku).trim().toLowerCase(), prod);
+      }
+    }
+
+    const productsReport = allProducts.map((prod: any) => {
+      const sellingPrice = round2(Number(prod.price) || 0);
+      const costPrice = round2(Number(prod.costPrice) || 0);
+      const unitProfit = round2(sellingPrice - costPrice);
+      const marginPercent = sellingPrice > 0 ? round2((unitProfit / sellingPrice) * 100) : 0;
+      const catName =
+        prod.category && typeof prod.category === 'object' && 'name' in prod.category
+          ? String(prod.category.name)
+          : 'Uncategorized';
+
+      return {
+        _id: prod._id.toString(),
+        name: prod.name,
+        slug: prod.slug,
+        sku: prod.sku,
+        categoryName: catName,
+        image: prod.images?.[0]?.url || '',
+        sellingPrice,
+        compareAtPrice: round2(Number(prod.compareAtPrice) || 0),
+        costPrice,
+        unitProfit,
+        marginPercent,
+        hasCost: costPrice > 0,
+        stock: Number(prod.stock) || 0,
+        isActive: prod.isActive !== false,
+      };
+    });
+
+    const resolveUnitCost = (
+      productIdRaw: any,
+      skuRaw?: string,
+      snapshotCostRaw?: number
+    ): { unitPurchaseCost: number; costMissing: boolean; productImage: string } => {
+      const pid = productIdRaw ? String(productIdRaw) : '';
+      const skuKey = skuRaw ? skuRaw.trim().toLowerCase() : '';
+      const linkedProduct =
+        (pid ? productById.get(pid) : undefined) || (skuKey ? productBySku.get(skuKey) : undefined);
+
+      const snapshotCost = Number(snapshotCostRaw);
+      const currentProductCost = linkedProduct ? Number(linkedProduct.costPrice) : 0;
+
+      const resolvedCost =
+        !Number.isNaN(snapshotCost) && snapshotCost > 0
+          ? snapshotCost
+          : !Number.isNaN(currentProductCost) && currentProductCost > 0
+          ? currentProductCost
+          : 0;
+
+      return {
+        unitPurchaseCost: round2(resolvedCost),
+        costMissing: resolvedCost <= 0,
+        productImage: linkedProduct?.images?.[0]?.url || '',
+      };
+    };
+
+    const onlineSaleRows = allOrders.map((order: any) => {
+      const isCancelled =
+        order.orderStatus === 'Cancelled' ||
+        order.orderStatus === 'Refunded' ||
+        order.paymentStatus === 'Refunded';
+
+      const itemsBreakdown = (order.items || []).map((item: any) => {
+        const qty = Math.max(1, Number(item.quantity) || 1);
+        const unitSalePrice = round2(Number(item.price) || 0);
+        const { unitPurchaseCost, costMissing, productImage } = resolveUnitCost(
+          item.product,
+          item.sku,
+          item.costPrice
+        );
+        const lineSaleTotal = round2(unitSalePrice * qty);
+        const linePurchaseCost = round2(unitPurchaseCost * qty);
+        const lineProfit = round2(lineSaleTotal - linePurchaseCost);
+        const marginPercent =
+          lineSaleTotal > 0 ? round2((lineProfit / lineSaleTotal) * 100) : 0;
+
+        return {
+          productId: item.product ? String(item.product) : undefined,
+          itemType: 'product' as const,
+          name: item.name,
+          sku: item.sku || '',
+          image: item.image || productImage,
+          quantity: qty,
+          unitSalePrice,
+          unitPurchaseCost,
+          lineSaleTotal,
+          linePurchaseCost,
+          lineProfit,
+          marginPercent,
+          costMissing,
+        };
+      });
+
+      const grossSaleAmount = round2(
+        itemsBreakdown.reduce((sum: number, it: any) => sum + it.lineSaleTotal, 0) ||
+          Number(order.subtotal) ||
+          0
+      );
+      const discountAmount = round2(Number(order.discount) || 0);
+      const netSaleAmount = round2(Math.max(0, grossSaleAmount - discountAmount));
+      const totalPurchaseCost = round2(
+        itemsBreakdown.reduce((sum: number, it: any) => sum + it.linePurchaseCost, 0)
+      );
+      const profit = isCancelled ? 0 : round2(netSaleAmount - totalPurchaseCost);
+      const marginPercent =
+        !isCancelled && netSaleAmount > 0 ? round2((profit / netSaleAmount) * 100) : 0;
+
+      const userObj = order.user && typeof order.user === 'object' ? order.user : null;
+      const customerName =
+        order.shippingAddress?.fullName ||
+        (userObj ? `${userObj.firstName || ''} ${userObj.lastName || ''}`.trim() : '') ||
+        'Customer';
+
+      return {
+        _id: order._id.toString(),
+        channel: 'online' as const,
+        orderNumber: order.orderNumber,
+        customerName,
+        customerPhone: order.shippingAddress?.phone || '',
+        createdAt: order.createdAt,
+        paymentMethod: order.paymentMethod || 'online',
+        paymentStatus: order.paymentStatus || 'Pending',
+        orderStatus: order.orderStatus || 'Pending',
+        isCancelled,
+        itemsCount: itemsBreakdown.reduce((sum: number, it: any) => sum + it.quantity, 0),
+        items: itemsBreakdown,
+        grossSaleAmount,
+        discountAmount,
+        netSaleAmount,
+        taxAmount: round2(Number(order.tax) || 0),
+        shippingFee: round2(Number(order.shippingFee) || 0),
+        grandTotal: round2(Number(order.total) || netSaleAmount),
+        totalPurchaseCost,
+        profit,
+        marginPercent,
+        hasMissingCost: itemsBreakdown.some((it: any) => it.costMissing),
+      };
+    });
+
+    const posSaleRows = allBills.map((bill: any) => {
+      const isCancelled = bill.paymentStatus === 'Voided';
+
+      const itemsBreakdown = (bill.items || []).map((item: any) => {
+        const qty = Math.max(1, Number(item.quantity) || 1);
+        const unitSalePrice = round2(Number(item.unitPrice) || 0);
+        const { unitPurchaseCost, costMissing, productImage } = resolveUnitCost(
+          item.productId,
+          item.sku || item.variantSku,
+          item.costPrice
+        );
+        const lineSaleTotal = round2(Number(item.lineTotal) || unitSalePrice * qty);
+        const linePurchaseCost = round2(unitPurchaseCost * qty);
+        const lineProfit = round2(lineSaleTotal - linePurchaseCost);
+        const marginPercent =
+          lineSaleTotal > 0 ? round2((lineProfit / lineSaleTotal) * 100) : 0;
+
+        return {
+          productId: item.productId ? String(item.productId) : undefined,
+          itemType: (item.itemType || 'product') as 'product' | 'stitching' | 'custom',
+          name: item.name,
+          sku: item.variantSku || item.sku || '',
+          image: productImage,
+          quantity: qty,
+          unitSalePrice,
+          unitPurchaseCost,
+          lineSaleTotal,
+          linePurchaseCost,
+          lineProfit,
+          marginPercent,
+          costMissing: item.itemType === 'product' ? costMissing : false,
+        };
+      });
+
+      const grossSaleAmount = round2(
+        Number(bill.subtotal) ||
+          itemsBreakdown.reduce((sum: number, it: any) => sum + it.lineSaleTotal, 0)
+      );
+      const discountAmount = round2(Number(bill.discountAmount) || 0);
+      const netSaleAmount = round2(Math.max(0, grossSaleAmount - discountAmount));
+      const totalPurchaseCost = round2(
+        itemsBreakdown.reduce((sum: number, it: any) => sum + it.linePurchaseCost, 0)
+      );
+      const profit = isCancelled ? 0 : round2(netSaleAmount - totalPurchaseCost);
+      const marginPercent =
+        !isCancelled && netSaleAmount > 0 ? round2((profit / netSaleAmount) * 100) : 0;
+
+      return {
+        _id: bill._id.toString(),
+        channel: 'pos' as const,
+        orderNumber: bill.invoiceNumber,
+        customerName: bill.customerName || 'Walk-in Customer',
+        customerPhone: bill.customerPhone || '',
+        createdAt: bill.createdAt,
+        paymentMethod: bill.paymentMethod || 'Cash',
+        paymentStatus: bill.paymentStatus || 'Paid',
+        orderStatus: bill.paymentStatus === 'Voided' ? 'Voided' : 'Completed',
+        isCancelled,
+        itemsCount: itemsBreakdown.reduce((sum: number, it: any) => sum + it.quantity, 0),
+        items: itemsBreakdown,
+        grossSaleAmount,
+        discountAmount,
+        netSaleAmount,
+        taxAmount: round2(Number(bill.taxAmount) || 0),
+        shippingFee: 0,
+        grandTotal: round2(Number(bill.grandTotal) || netSaleAmount),
+        totalPurchaseCost,
+        profit,
+        marginPercent,
+        hasMissingCost: itemsBreakdown.some((it: any) => it.costMissing),
+      };
+    });
+
+    const saleOrders = [...onlineSaleRows, ...posSaleRows].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+
+    const activeOrders = saleOrders.filter((o) => !o.isCancelled);
+    const totalSaleAmount = round2(activeOrders.reduce((s, o) => s + o.netSaleAmount, 0));
+    const totalPurchaseCost = round2(activeOrders.reduce((s, o) => s + o.totalPurchaseCost, 0));
+    const totalProfit = round2(totalSaleAmount - totalPurchaseCost);
+    const overallMarginPercent =
+      totalSaleAmount > 0 ? round2((totalProfit / totalSaleAmount) * 100) : 0;
+
+    const productsWithCostCount = productsReport.filter((p) => p.hasCost).length;
+
+    sendSuccess(res, 'Profit & product costing report retrieved successfully', {
+      summary: {
+        totalOrdersCount: saleOrders.length,
+        activeOrdersCount: activeOrders.length,
+        cancelledOrdersCount: saleOrders.length - activeOrders.length,
+        onlineOrdersCount: onlineSaleRows.filter((o) => !o.isCancelled).length,
+        posBillsCount: posSaleRows.filter((o) => !o.isCancelled).length,
+        totalSaleAmount,
+        totalPurchaseCost,
+        totalProfit,
+        overallMarginPercent,
+        profitableOrdersCount: activeOrders.filter((o) => o.profit >= 0).length,
+        lossOrdersCount: activeOrders.filter((o) => o.profit < 0).length,
+        ordersMissingCostCount: activeOrders.filter((o) => o.hasMissingCost).length,
+        productsTotalCount: productsReport.length,
+        productsWithCostCount,
+        productsMissingCostCount: productsReport.length - productsWithCostCount,
+      },
+      saleOrders,
+      products: productsReport,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const bulkUpdateProductCosts = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const rawUpdates = Array.isArray(req.body?.updates) ? req.body.updates : [];
+    if (rawUpdates.length === 0) {
+      sendError(res, 'Please provide at least one product purchase cost update.', 400);
+      return;
+    }
+
+    const bulkOps: any[] = [];
+    for (const entry of rawUpdates) {
+      const productId = typeof entry?.productId === 'string' ? entry.productId.trim() : '';
+      const costPrice = Number(entry?.costPrice);
+
+      if (!mongoose.Types.ObjectId.isValid(productId)) {
+        sendError(res, `Invalid product ID: ${productId || 'missing'}`, 400);
+        return;
+      }
+      if (Number.isNaN(costPrice) || costPrice < 0) {
+        sendError(res, 'Purchase cost must be a valid non-negative number.', 400);
+        return;
+      }
+
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: productId },
+          update: { $set: { costPrice: round2(costPrice) } },
+        },
+      });
+    }
+
+    const result = await Product.bulkWrite(bulkOps);
+
+    sendSuccess(res, `Updated purchase cost for ${bulkOps.length} product(s).`, {
+      updatedCount: result.modifiedCount ?? bulkOps.length,
+      requestedCount: bulkOps.length,
+    });
   } catch (error) {
     next(error);
   }

@@ -6,6 +6,7 @@ export interface IOrderItem {
   name: string;
   image: string;
   price: number;
+  costPrice?: number;
   quantity: number;
   sku: string;
   attributes?: Record<string, any>;
@@ -103,6 +104,7 @@ const OrderItemSchema = new Schema<IOrderItem>(
     name: { type: String, required: true },
     image: { type: String, required: true },
     price: { type: Number, required: true, min: 0 },
+    costPrice: { type: Number, min: 0 },
     quantity: { type: Number, required: true, min: 1 },
     sku: { type: String, required: true },
     attributes: { type: Map, of: Schema.Types.Mixed },

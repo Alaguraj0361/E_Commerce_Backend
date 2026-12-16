@@ -76,6 +76,28 @@ export const createBill = async (
       return;
     }
 
+    const rawProductIds = Array.from(
+      new Set(
+        items
+          .map((raw) =>
+            typeof raw?.productId === 'string' && mongoose.Types.ObjectId.isValid(raw.productId)
+              ? raw.productId
+              : null
+          )
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+
+    const productCostMap = new Map<string, number>();
+    if (rawProductIds.length > 0) {
+      const linkedProducts = await Product.find({ _id: { $in: rawProductIds } })
+        .select('costPrice')
+        .lean();
+      for (const p of linkedProducts) {
+        productCostMap.set(p._id.toString(), Number(p.costPrice) || 0);
+      }
+    }
+
     const normalizedItems: IBillItem[] = [];
     for (const raw of items) {
       const name = typeof raw?.name === 'string' ? raw.name.trim() : '';
@@ -99,6 +121,14 @@ export const createBill = async (
           ? raw.productId
           : undefined;
 
+      const explicitCost = Number(raw?.costPrice);
+      const snapshotCost =
+        !Number.isNaN(explicitCost) && explicitCost >= 0 && raw?.costPrice !== undefined
+          ? round2(explicitCost)
+          : validProductId
+          ? round2(productCostMap.get(validProductId) || 0)
+          : 0;
+
       normalizedItems.push({
         itemType,
         productId: validProductId,
@@ -109,6 +139,7 @@ export const createBill = async (
         name,
         quantity,
         unitPrice: round2(unitPrice),
+        costPrice: snapshotCost,
         lineTotal,
       });
     }

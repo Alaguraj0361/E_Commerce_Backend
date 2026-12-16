@@ -7,12 +7,16 @@ import {
   createUser,
   updateUser,
   deleteUser,
+  getProfitReport,
+  bulkUpdateProductCosts,
 } from '../controllers/admin.controller.js';
 import { authenticate, requireAdmin, requireRoles } from '../middleware/auth.js';
 
 const router = Router();
 
 router.get('/analytics', authenticate, requireRoles('admin', 'manager'), getDashboardStats);
+router.get('/profit-report', authenticate, requireRoles('admin', 'manager'), getProfitReport);
+router.patch('/products/costs', authenticate, requireRoles('admin', 'manager'), bulkUpdateProductCosts);
 router.get('/customers', authenticate, requireRoles('admin', 'manager'), getCustomers);
 router.delete('/customers/:id', authenticate, requireAdmin, deleteCustomer);
 
