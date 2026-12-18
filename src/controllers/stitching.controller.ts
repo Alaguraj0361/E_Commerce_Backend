@@ -6,6 +6,60 @@ import { sendSuccess, sendError } from '../utils/apiResponse.js';
 import { sendEmail } from '../config/mail.js';
 import { ENV } from '../config/env.js';
 
+const getMaxNumericSuffix = (codes: Array<string | undefined>, prefix: string, base: number): number => {
+  let maxSeq = base;
+  const regex = new RegExp(`^${prefix}(\\d+)$`);
+  for (const code of codes) {
+    if (!code) continue;
+    const match = code.match(regex);
+    if (match) {
+      const parsed = parseInt(match[1], 10);
+      if (!Number.isNaN(parsed) && parsed > maxSeq) {
+        maxSeq = parsed;
+      }
+    }
+  }
+  return maxSeq;
+};
+
+const generateNextMeasurementCode = async (): Promise<string> => {
+  const existing = await StitchingMeasurement.find({
+    measurementCode: { $regex: /^MEAS-\d+$/ },
+  })
+    .select('measurementCode')
+    .lean();
+  const maxSeq = getMaxNumericSuffix(
+    existing.map((m) => m.measurementCode),
+    'MEAS-',
+    1000
+  );
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const candidate = `MEAS-${maxSeq + 1 + attempt}`;
+    const taken = await StitchingMeasurement.exists({ measurementCode: candidate });
+    if (!taken) return candidate;
+  }
+  return `MEAS-${Date.now().toString().slice(-6)}`;
+};
+
+const generateNextStitchingOrderNumber = async (): Promise<string> => {
+  const existing = await StitchingOrder.find({
+    stitchingOrderNumber: { $regex: /^STITCH-\d+$/ },
+  })
+    .select('stitchingOrderNumber')
+    .lean();
+  const maxSeq = getMaxNumericSuffix(
+    existing.map((o) => o.stitchingOrderNumber),
+    'STITCH-',
+    2000
+  );
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const candidate = `STITCH-${maxSeq + 1 + attempt}`;
+    const taken = await StitchingOrder.exists({ stitchingOrderNumber: candidate });
+    if (!taken) return candidate;
+  }
+  return `STITCH-${Date.now().toString().slice(-6)}`;
+};
+
 // =========================================================================
 // 1. CATEGORY CONTROLLERS
 // =========================================================================
@@ -143,8 +197,7 @@ export const createStitchingMeasurement = async (
       return;
     }
 
-    const count = await StitchingMeasurement.countDocuments();
-    const measurementCode = `MEAS-${count + 1001}`;
+    const measurementCode = await generateNextMeasurementCode();
 
     const created = await StitchingMeasurement.create({
       measurementCode,
@@ -340,8 +393,7 @@ export const createStitchingOrder = async (
       return;
     }
 
-    const count = await StitchingOrder.countDocuments();
-    const stitchingOrderNumber = `STITCH-${count + 2001}`;
+    const stitchingOrderNumber = await generateNextStitchingOrderNumber();
     const charge =
       normalizedGarments.length > 0
         ? round2(normalizedGarments.reduce((sum, g) => sum + g.lineTotal, 0))
@@ -497,8 +549,7 @@ export const bookStitchingService = async (
     const todayStr = new Date().toISOString().split('T')[0];
 
     // 1. Create Measurement Record
-    const measCount = await StitchingMeasurement.countDocuments();
-    const measurementCode = `MEAS-${measCount + 1001}`;
+    const measurementCode = await generateNextMeasurementCode();
 
     const newMeasurement = await StitchingMeasurement.create({
       measurementCode,
@@ -535,8 +586,7 @@ export const bookStitchingService = async (
     const estimatedDispatchDate = estDate.toISOString().split('T')[0];
 
     // 4. Create Stitching Dispatch Order
-    const orderCount = await StitchingOrder.countDocuments();
-    const stitchingOrderNumber = `STITCH-${orderCount + 2001}`;
+    const stitchingOrderNumber = await generateNextStitchingOrderNumber();
     const charge = Number(stitchingCharge) || 0;
 
     const newOrder = await StitchingOrder.create({
