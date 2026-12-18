@@ -42,7 +42,7 @@ router.put('/measurements/:id', authenticate, requireRoles('admin', 'manager', '
 router.delete('/measurements/:id', authenticate, requireRoles('admin', 'manager', 'tailor'), deleteStitchingMeasurement);
 
 // Dispatch Order Routes
-router.get('/dispatch-orders', authenticate, requireRoles('admin', 'manager', 'tailor'), getStitchingOrders);
+router.get('/dispatch-orders', authenticate, requireRoles('admin', 'manager', 'tailor', 'cashier'), getStitchingOrders);
 router.post('/dispatch-orders', authenticate, requireRoles('admin', 'manager', 'tailor'), createStitchingOrder);
 router.put('/dispatch-orders/:id', authenticate, requireRoles('admin', 'manager', 'tailor'), updateStitchingOrder);
 router.delete('/dispatch-orders/:id', authenticate, requireRoles('admin', 'manager', 'tailor'), deleteStitchingOrder);

@@ -1,13 +1,22 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
+export interface IStitchingOrderGarment {
+  categorySlug: string;
+  categoryName: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+}
+
 export interface IStitchingOrder extends Document {
   stitchingOrderNumber: string;
   date: string;
   customerName: string;
-  customerPhone: string;
+  customerPhone?: string;
   customerAddress?: string;
   categorySlug: string;
   categoryName: string;
+  garments?: IStitchingOrderGarment[];
   measurementId?: mongoose.Types.ObjectId;
   measurementCode?: string;
   measurementSummary?: string;
@@ -24,20 +33,35 @@ export interface IStitchingOrder extends Document {
   balanceDue: number;
   courierPartner?: string;
   trackingNumber?: string;
+  posInvoiceId?: mongoose.Types.ObjectId;
+  posInvoiceNumber?: string;
+  posBilledAt?: Date;
   notes?: string;
   createdAt: Date;
   updatedAt: Date;
 }
+
+const StitchingOrderGarmentSchema = new Schema<IStitchingOrderGarment>(
+  {
+    categorySlug: { type: String, required: true },
+    categoryName: { type: String, required: true },
+    quantity: { type: Number, required: true, min: 1, default: 1 },
+    unitPrice: { type: Number, required: true, min: 0, default: 0 },
+    lineTotal: { type: Number, required: true, min: 0, default: 0 },
+  },
+  { _id: false }
+);
 
 const StitchingOrderSchema = new Schema<IStitchingOrder>(
   {
     stitchingOrderNumber: { type: String, required: true, unique: true, index: true },
     date: { type: String, required: true, default: () => new Date().toISOString().split('T')[0] },
     customerName: { type: String, required: true, index: true },
-    customerPhone: { type: String, required: true, index: true },
+    customerPhone: { type: String, default: '', index: true },
     customerAddress: { type: String, default: '' },
     categorySlug: { type: String, required: true, index: true },
     categoryName: { type: String, required: true },
+    garments: { type: [StitchingOrderGarmentSchema], default: [] },
     measurementId: { type: Schema.Types.ObjectId, ref: 'StitchingMeasurement' },
     measurementCode: { type: String, default: '' },
     measurementSummary: { type: String, default: '' },
@@ -70,6 +94,9 @@ const StitchingOrderSchema = new Schema<IStitchingOrder>(
     balanceDue: { type: Number, default: 0, min: 0 },
     courierPartner: { type: String, default: '' },
     trackingNumber: { type: String, default: '' },
+    posInvoiceId: { type: Schema.Types.ObjectId, ref: 'Bill' },
+    posInvoiceNumber: { type: String, default: '', index: true },
+    posBilledAt: { type: Date },
     notes: { type: String, default: '' },
   },
   { timestamps: true }

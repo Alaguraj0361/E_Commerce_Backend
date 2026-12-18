@@ -34,7 +34,10 @@ export interface IBill extends Document {
   discountAmount: number;
   taxRate: number;
   taxAmount: number;
+  advancePaid: number;
   grandTotal: number;
+  stitchingOrderId?: mongoose.Types.ObjectId;
+  stitchingOrderNumber?: string;
   paymentMethod: BillPaymentMethod;
   amountReceived: number;
   changeDue: number;
@@ -178,10 +181,24 @@ const BillSchema = new Schema<IBill>(
       default: 0,
       min: 0,
     },
+    advancePaid: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     grandTotal: {
       type: Number,
       required: true,
       min: 0,
+    },
+    stitchingOrderId: {
+      type: Schema.Types.ObjectId,
+      ref: 'StitchingOrder',
+    },
+    stitchingOrderNumber: {
+      type: String,
+      default: '',
+      trim: true,
     },
     paymentMethod: {
       type: String,

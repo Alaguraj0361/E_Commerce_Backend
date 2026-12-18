@@ -8,6 +8,7 @@ import {
   IBillItem,
 } from '../models/Bill.js';
 import { Product } from '../models/Product.js';
+import { StitchingOrder } from '../models/StitchingOrder.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { sendError, sendSuccess } from '../utils/apiResponse.js';
 
@@ -143,6 +144,9 @@ export const createBill = async (
       discountType,
       discountValue,
       taxRate,
+      advancePaid,
+      stitchingOrderId,
+      stitchingOrderNumber,
       paymentMethod,
       amountReceived,
       paymentStatus,
@@ -237,7 +241,18 @@ export const createBill = async (
     const taxableAmount = round2(Math.max(0, subtotal - discountAmount));
     const safeTaxRate = Math.min(28, Math.max(0, Number(taxRate) || 0));
     const taxAmount = round2((taxableAmount * safeTaxRate) / 100);
-    const grandTotal = round2(taxableAmount + taxAmount);
+    const totalBeforeAdvance = round2(taxableAmount + taxAmount);
+    const safeAdvancePaid = round2(
+      Math.min(totalBeforeAdvance, Math.max(0, Number(advancePaid) || 0))
+    );
+    const grandTotal = round2(Math.max(0, totalBeforeAdvance - safeAdvancePaid));
+
+    const validStitchingOrderId =
+      typeof stitchingOrderId === 'string' && mongoose.Types.ObjectId.isValid(stitchingOrderId)
+        ? new mongoose.Types.ObjectId(stitchingOrderId)
+        : undefined;
+    const cleanStitchingOrderNumber =
+      typeof stitchingOrderNumber === 'string' ? stitchingOrderNumber.trim() : '';
 
     const allowedPayments: BillPaymentMethod[] = ['Cash', 'UPI', 'Card', 'Split'];
     const safePaymentMethod: BillPaymentMethod = allowedPayments.includes(paymentMethod)
@@ -276,7 +291,10 @@ export const createBill = async (
       discountAmount,
       taxRate: safeTaxRate,
       taxAmount,
+      advancePaid: safeAdvancePaid,
       grandTotal,
+      stitchingOrderId: validStitchingOrderId,
+      stitchingOrderNumber: cleanStitchingOrderNumber,
       paymentMethod: safePaymentMethod,
       amountReceived: safeAmountReceived,
       changeDue,
@@ -298,6 +316,18 @@ export const createBill = async (
           -it.quantity
         );
       }
+    }
+
+    // Link & mark dispatched stitching order as billed in POS
+    if (validStitchingOrderId) {
+      await StitchingOrder.findByIdAndUpdate(validStitchingOrderId, {
+        $set: {
+          posInvoiceId: bill._id,
+          posInvoiceNumber: bill.invoiceNumber,
+          posBilledAt: new Date(),
+          balanceDue: 0,
+        },
+      });
     }
 
     sendSuccess(
@@ -444,6 +474,20 @@ export const voidBill = async (
       }
     }
 
+    // Restore linked stitching order back to POS Dispatched queue
+    if (invoice.stitchingOrderId) {
+      const linkedOrder = await StitchingOrder.findById(invoice.stitchingOrderId);
+      if (linkedOrder) {
+        linkedOrder.posInvoiceId = undefined;
+        linkedOrder.posInvoiceNumber = '';
+        linkedOrder.posBilledAt = undefined;
+        linkedOrder.balanceDue = round2(
+          Math.max(0, (Number(linkedOrder.stitchingCharge) || 0) - (Number(linkedOrder.advancePaid) || 0))
+        );
+        await linkedOrder.save();
+      }
+    }
+
     sendSuccess(res, `Invoice ${invoice.invoiceNumber} has been voided`, { invoice });
   } catch (error) {
     next(error);
@@ -473,6 +517,19 @@ export const deleteBill = async (
             it.quantity
           );
         }
+      }
+    }
+
+    if (invoice.stitchingOrderId) {
+      const linkedOrder = await StitchingOrder.findById(invoice.stitchingOrderId);
+      if (linkedOrder) {
+        linkedOrder.posInvoiceId = undefined;
+        linkedOrder.posInvoiceNumber = '';
+        linkedOrder.posBilledAt = undefined;
+        linkedOrder.balanceDue = round2(
+          Math.max(0, (Number(linkedOrder.stitchingCharge) || 0) - (Number(linkedOrder.advancePaid) || 0))
+        );
+        await linkedOrder.save();
       }
     }
 

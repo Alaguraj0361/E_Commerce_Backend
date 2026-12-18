@@ -241,6 +241,34 @@ export const getStitchingOrders = async (
   }
 };
 
+const round2 = (num: number): number => Math.round(num * 100) / 100;
+
+const normalizeGarments = (rawGarments: any): Array<{
+  categorySlug: string;
+  categoryName: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+}> => {
+  if (!Array.isArray(rawGarments)) return [];
+  return rawGarments
+    .map((g) => {
+      const slug = typeof g?.categorySlug === 'string' ? g.categorySlug.trim() : '';
+      const name = typeof g?.categoryName === 'string' ? g.categoryName.trim() : slug;
+      const quantity = Math.max(1, Math.round(Number(g?.quantity) || 1));
+      const unitPrice = Math.max(0, Number(g?.unitPrice) || 0);
+      const lineTotal = round2(quantity * unitPrice);
+      return {
+        categorySlug: slug,
+        categoryName: name || slug,
+        quantity,
+        unitPrice: round2(unitPrice),
+        lineTotal,
+      };
+    })
+    .filter((g) => Boolean(g.categorySlug));
+};
+
 export const createStitchingOrder = async (
   req: Request,
   res: Response,
@@ -254,6 +282,7 @@ export const createStitchingOrder = async (
       customerAddress,
       categorySlug,
       categoryName,
+      garments,
       measurementId,
       measurementCode,
       measurementSummary,
@@ -271,35 +300,63 @@ export const createStitchingOrder = async (
       notes,
     } = req.body;
 
-    if (!customerName || !customerPhone || !estimatedDispatchDate) {
-      sendError(res, 'Customer name, phone, and estimated dispatch date are required', 400);
+    if (!customerName || !estimatedDispatchDate) {
+      sendError(res, 'Customer name and estimated dispatch date are required', 400);
+      return;
+    }
+
+    const normalizedGarments = normalizeGarments(garments);
+    const derivedSlug =
+      normalizedGarments.length > 0
+        ? normalizedGarments[0].categorySlug
+        : typeof categorySlug === 'string'
+        ? categorySlug.trim()
+        : '';
+    const derivedName =
+      normalizedGarments.length > 0
+        ? normalizedGarments
+            .map((g) => (g.quantity > 1 ? `${g.categoryName} ×${g.quantity}` : g.categoryName))
+            .join(', ')
+        : typeof categoryName === 'string' && categoryName.trim()
+        ? categoryName.trim()
+        : derivedSlug;
+
+    if (!derivedSlug) {
+      sendError(res, 'At least one garment category is required', 400);
       return;
     }
 
     const count = await StitchingOrder.countDocuments();
     const stitchingOrderNumber = `STITCH-${count + 2001}`;
-    const charge = Number(stitchingCharge) || 0;
-    const advance = Number(advancePaid) || 0;
-    const balanceDue = Math.max(0, charge - advance);
+    const charge =
+      normalizedGarments.length > 0
+        ? round2(normalizedGarments.reduce((sum, g) => sum + g.lineTotal, 0))
+        : Math.max(0, Number(stitchingCharge) || 0);
+    const advance = Math.max(0, Number(advancePaid) || 0);
+    const balanceDue = round2(Math.max(0, charge - advance));
+    const safeStatus = status || 'Order Confirmed';
 
     const created = await StitchingOrder.create({
       stitchingOrderNumber,
       date: date || new Date().toISOString().split('T')[0],
       customerName,
-      customerPhone,
+      customerPhone: typeof customerPhone === 'string' ? customerPhone.trim() : '',
       customerAddress,
-      categorySlug,
-      categoryName,
+      categorySlug: derivedSlug,
+      categoryName: derivedName,
+      garments: normalizedGarments,
       measurementId,
       measurementCode,
       measurementSummary,
       estimatedDispatchDate,
+      actualDispatchDate:
+        safeStatus === 'Dispatched' ? new Date().toISOString().split('T')[0] : undefined,
       additionalInformation,
       liningType,
       fabricProvidedBy,
       assignedTailor,
       priority: priority || 'Normal',
-      status: status || 'Order Confirmed',
+      status: safeStatus,
       stitchingCharge: charge,
       advancePaid: advance,
       balanceDue,
@@ -321,19 +378,46 @@ export const updateStitchingOrder = async (
 ): Promise<void> => {
   try {
     const { id } = req.params;
-    if (req.body.stitchingCharge !== undefined || req.body.advancePaid !== undefined) {
-      const charge = req.body.stitchingCharge !== undefined ? Number(req.body.stitchingCharge) : undefined;
-      const advance = req.body.advancePaid !== undefined ? Number(req.body.advancePaid) : undefined;
-      if (charge !== undefined && advance !== undefined) {
-        req.body.balanceDue = Math.max(0, charge - advance);
-      }
-    }
-
-    const updated = await StitchingOrder.findByIdAndUpdate(id, req.body, { new: true });
-    if (!updated) {
+    const existing = await StitchingOrder.findById(id);
+    if (!existing) {
       sendError(res, 'Stitching order not found', 404);
       return;
     }
+
+    const updates: Record<string, any> = { ...req.body };
+
+    if (req.body.garments !== undefined) {
+      const normalizedGarments = normalizeGarments(req.body.garments);
+      if (normalizedGarments.length > 0) {
+        updates.garments = normalizedGarments;
+        updates.categorySlug = normalizedGarments[0].categorySlug;
+        updates.categoryName = normalizedGarments
+          .map((g) => (g.quantity > 1 ? `${g.categoryName} ×${g.quantity}` : g.categoryName))
+          .join(', ');
+        updates.stitchingCharge = round2(
+          normalizedGarments.reduce((sum, g) => sum + g.lineTotal, 0)
+        );
+      }
+    }
+
+    const effectiveCharge =
+      updates.stitchingCharge !== undefined
+        ? Math.max(0, Number(updates.stitchingCharge) || 0)
+        : Number(existing.stitchingCharge) || 0;
+    const effectiveAdvance =
+      updates.advancePaid !== undefined
+        ? Math.max(0, Number(updates.advancePaid) || 0)
+        : Number(existing.advancePaid) || 0;
+
+    if (!existing.posInvoiceId) {
+      updates.balanceDue = round2(Math.max(0, effectiveCharge - effectiveAdvance));
+    }
+
+    if (updates.status === 'Dispatched' && !existing.actualDispatchDate && !updates.actualDispatchDate) {
+      updates.actualDispatchDate = new Date().toISOString().split('T')[0];
+    }
+
+    const updated = await StitchingOrder.findByIdAndUpdate(id, updates, { new: true });
     sendSuccess(res, 'Stitching order updated successfully', updated);
   } catch (error) {
     next(error);
