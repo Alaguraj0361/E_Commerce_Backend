@@ -318,15 +318,12 @@ export const createBill = async (
       }
     }
 
-    // Link & mark dispatched stitching order as billed in POS
+    // Remove billed stitching order from Stitching & Dispatch
     if (validStitchingOrderId) {
-      await StitchingOrder.findByIdAndUpdate(validStitchingOrderId, {
-        $set: {
-          posInvoiceId: bill._id,
-          posInvoiceNumber: bill.invoiceNumber,
-          posBilledAt: new Date(),
-          balanceDue: 0,
-        },
+      await StitchingOrder.findByIdAndDelete(validStitchingOrderId);
+    } else if (cleanStitchingOrderNumber) {
+      await StitchingOrder.findOneAndDelete({
+        stitchingOrderNumber: cleanStitchingOrderNumber,
       });
     }
 
