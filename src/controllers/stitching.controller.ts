@@ -214,6 +214,13 @@ export const getStitchingOrders = async (
   try {
     const { search, status, category, priority } = req.query;
     const query: any = {};
+    const unbilledFilter = {
+      $or: [
+        { posInvoiceNumber: { $exists: false } },
+        { posInvoiceNumber: '' },
+        { posInvoiceNumber: null },
+      ],
+    };
 
     if (status && status !== 'all') {
       query.status = status;
@@ -226,12 +233,19 @@ export const getStitchingOrders = async (
     }
     if (search) {
       const q = String(search).trim();
-      query.$or = [
-        { customerName: { $regex: q, $options: 'i' } },
-        { customerPhone: { $regex: q, $options: 'i' } },
-        { stitchingOrderNumber: { $regex: q, $options: 'i' } },
-        { trackingNumber: { $regex: q, $options: 'i' } },
+      query.$and = [
+        unbilledFilter,
+        {
+          $or: [
+            { customerName: { $regex: q, $options: 'i' } },
+            { customerPhone: { $regex: q, $options: 'i' } },
+            { stitchingOrderNumber: { $regex: q, $options: 'i' } },
+            { trackingNumber: { $regex: q, $options: 'i' } },
+          ],
+        },
       ];
+    } else {
+      query.$or = unbilledFilter.$or;
     }
 
     const orders = await StitchingOrder.find(query).sort({ createdAt: -1 });
