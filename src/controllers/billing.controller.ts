@@ -491,6 +491,51 @@ export const voidBill = async (
   }
 };
 
+export const markBillPaid = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const invoice = await Bill.findById(id);
+    if (!invoice) {
+      sendError(res, 'Invoice not found.', 404);
+      return;
+    }
+
+    if (invoice.paymentStatus === 'Paid') {
+      sendError(res, 'Invoice is already Paid.', 400);
+      return;
+    }
+
+    const wasVoided = invoice.paymentStatus === 'Voided';
+    invoice.paymentStatus = 'Paid';
+    await invoice.save();
+
+    if (wasVoided) {
+      for (const it of invoice.items) {
+        if (it.itemType === 'product' && it.productId) {
+          await adjustVariantAndProductStock(
+            it.productId,
+            it.variantId,
+            it.variantSku,
+            -it.quantity
+          );
+        }
+      }
+    }
+
+    if (invoice.stitchingOrderId) {
+      await StitchingOrder.findByIdAndDelete(invoice.stitchingOrderId);
+    }
+
+    sendSuccess(res, `Invoice ${invoice.invoiceNumber} marked as Paid`, { invoice });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const deleteBill = async (
   req: AuthenticatedRequest,
   res: Response,
