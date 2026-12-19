@@ -336,6 +336,15 @@ const normalizeGarments = (rawGarments: any): Array<{
     .filter((g) => Boolean(g.categorySlug));
 };
 
+const normalizeReferenceImages = (raw: any): string[] => {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is string => typeof item === 'string')
+    .map((url) => url.trim())
+    .filter(Boolean)
+    .slice(0, 6);
+};
+
 export const createStitchingOrder = async (
   req: Request,
   res: Response,
@@ -364,6 +373,7 @@ export const createStitchingOrder = async (
       advancePaid,
       courierPartner,
       trackingNumber,
+      referenceImages,
       notes,
     } = req.body;
 
@@ -428,6 +438,7 @@ export const createStitchingOrder = async (
       balanceDue,
       courierPartner,
       trackingNumber,
+      referenceImages: normalizeReferenceImages(referenceImages),
       notes,
     });
 
@@ -464,6 +475,10 @@ export const updateStitchingOrder = async (
           normalizedGarments.reduce((sum, g) => sum + g.lineTotal, 0)
         );
       }
+    }
+
+    if (req.body.referenceImages !== undefined) {
+      updates.referenceImages = normalizeReferenceImages(req.body.referenceImages);
     }
 
     const effectiveCharge =

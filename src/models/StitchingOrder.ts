@@ -33,6 +33,7 @@ export interface IStitchingOrder extends Document {
   balanceDue: number;
   courierPartner?: string;
   trackingNumber?: string;
+  referenceImages?: string[];
   posInvoiceId?: mongoose.Types.ObjectId;
   posInvoiceNumber?: string;
   posBilledAt?: Date;
@@ -94,6 +95,7 @@ const StitchingOrderSchema = new Schema<IStitchingOrder>(
     balanceDue: { type: Number, default: 0, min: 0 },
     courierPartner: { type: String, default: '' },
     trackingNumber: { type: String, default: '' },
+    referenceImages: { type: [String], default: [] },
     posInvoiceId: { type: Schema.Types.ObjectId, ref: 'Bill' },
     posInvoiceNumber: { type: String, default: '', index: true },
     posBilledAt: { type: Date },
