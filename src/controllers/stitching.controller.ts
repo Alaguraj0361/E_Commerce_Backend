@@ -372,6 +372,8 @@ export const createStitchingOrder = async (
       stitchingCharge,
       advancePaid,
       deliveryMode,
+      splitFromOrderNumber,
+      splitToOrderNumber,
       courierPartner,
       trackingNumber,
       referenceImages,
@@ -440,6 +442,9 @@ export const createStitchingOrder = async (
       advancePaid: advance,
       balanceDue,
       deliveryMode: safeDeliveryMode,
+      splitFromOrderNumber:
+        typeof splitFromOrderNumber === 'string' ? splitFromOrderNumber.trim() : '',
+      splitToOrderNumber: typeof splitToOrderNumber === 'string' ? splitToOrderNumber.trim() : '',
       courierPartner: safeDeliveryMode === 'Delivery' ? courierPartner || '' : '',
       trackingNumber: safeDeliveryMode === 'Delivery' ? trackingNumber || '' : '',
       referenceImages: normalizeReferenceImages(referenceImages),

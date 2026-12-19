@@ -32,6 +32,8 @@ export interface IStitchingOrder extends Document {
   advancePaid: number;
   balanceDue: number;
   deliveryMode?: 'Pickup' | 'Delivery';
+  splitFromOrderNumber?: string;
+  splitToOrderNumber?: string;
   courierPartner?: string;
   trackingNumber?: string;
   referenceImages?: string[];
@@ -95,6 +97,8 @@ const StitchingOrderSchema = new Schema<IStitchingOrder>(
     advancePaid: { type: Number, default: 0, min: 0 },
     balanceDue: { type: Number, default: 0, min: 0 },
     deliveryMode: { type: String, enum: ['Pickup', 'Delivery'], default: 'Pickup' },
+    splitFromOrderNumber: { type: String, default: '' },
+    splitToOrderNumber: { type: String, default: '' },
     courierPartner: { type: String, default: '' },
     trackingNumber: { type: String, default: '' },
     referenceImages: { type: [String], default: [] },
