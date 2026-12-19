@@ -371,6 +371,7 @@ export const createStitchingOrder = async (
       status,
       stitchingCharge,
       advancePaid,
+      deliveryMode,
       courierPartner,
       trackingNumber,
       referenceImages,
@@ -411,6 +412,8 @@ export const createStitchingOrder = async (
     const advance = Math.max(0, Number(advancePaid) || 0);
     const balanceDue = round2(Math.max(0, charge - advance));
     const safeStatus = status || 'Order Confirmed';
+    const safeDeliveryMode: 'Pickup' | 'Delivery' =
+      deliveryMode === 'Delivery' ? 'Delivery' : 'Pickup';
 
     const created = await StitchingOrder.create({
       stitchingOrderNumber,
@@ -436,8 +439,9 @@ export const createStitchingOrder = async (
       stitchingCharge: charge,
       advancePaid: advance,
       balanceDue,
-      courierPartner,
-      trackingNumber,
+      deliveryMode: safeDeliveryMode,
+      courierPartner: safeDeliveryMode === 'Delivery' ? courierPartner || '' : '',
+      trackingNumber: safeDeliveryMode === 'Delivery' ? trackingNumber || '' : '',
       referenceImages: normalizeReferenceImages(referenceImages),
       notes,
     });
