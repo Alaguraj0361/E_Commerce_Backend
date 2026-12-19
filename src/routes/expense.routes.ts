@@ -11,6 +11,12 @@ import {
   updateSareePurchase,
   deleteSareePurchase,
 } from '../controllers/sareePurchase.controller.js';
+import {
+  getTailorCosts,
+  createTailorCost,
+  updateTailorCost,
+  deleteTailorCost,
+} from '../controllers/tailorCost.controller.js';
 import { authenticate, requireRoles } from '../middleware/auth.js';
 
 const router = Router();
@@ -20,6 +26,12 @@ router.get('/saree-purchases', authenticate, requireRoles('admin', 'manager', 'c
 router.post('/saree-purchases', authenticate, requireRoles('admin', 'manager', 'cashier'), createSareePurchase);
 router.put('/saree-purchases/:id', authenticate, requireRoles('admin', 'manager'), updateSareePurchase);
 router.delete('/saree-purchases/:id', authenticate, requireRoles('admin', 'manager'), deleteSareePurchase);
+
+// Tailor & Aari Work Cost Expenses (mounted before /:id routes)
+router.get('/tailor-costs', authenticate, requireRoles('admin', 'manager', 'cashier'), getTailorCosts);
+router.post('/tailor-costs', authenticate, requireRoles('admin', 'manager', 'cashier'), createTailorCost);
+router.put('/tailor-costs/:id', authenticate, requireRoles('admin', 'manager'), updateTailorCost);
+router.delete('/tailor-costs/:id', authenticate, requireRoles('admin', 'manager'), deleteTailorCost);
 
 // Other Expenses
 router.get('/', authenticate, requireRoles('admin', 'manager', 'cashier'), getExpenses);

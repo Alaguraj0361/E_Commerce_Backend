@@ -7,6 +7,7 @@ import { User, UserRole } from '../models/User.js';
 import { Category } from '../models/Category.js';
 import { Expense } from '../models/Expense.js';
 import { SareePurchase } from '../models/SareePurchase.js';
+import { TailorCost } from '../models/TailorCost.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { sendSuccess, sendError } from '../utils/apiResponse.js';
 
@@ -33,6 +34,7 @@ export const getDashboardStats = async (
       categories,
       allExpenses,
       allDressPurchases,
+      allTailorCosts,
     ] = await Promise.all([
       Order.countDocuments(),
       User.countDocuments({ role: 'customer' }),
@@ -51,6 +53,9 @@ export const getDashboardStats = async (
       SareePurchase.find()
         .select('dealerName billNumber purchaseDate totalQuantity totalAmount amountPaid balanceDue paymentStatus paymentMethod createdAt')
         .sort({ purchaseDate: -1, createdAt: -1 }),
+      TailorCost.find()
+        .select('workerType workerName entryDate totalAmount amountPaid balanceDue paymentStatus totalPieces createdAt')
+        .sort({ entryDate: -1, createdAt: -1 }),
     ]);
 
     // Total Revenue & Expenses
@@ -86,9 +91,23 @@ export const getDashboardStats = async (
       totalPurchasedPieces += Number(pur.totalQuantity) || 0;
     }
 
-    const totalExpenses = round2(otherExpensesTotal + dressPurchaseTotal);
-    const thisMonthExpenses = round2(otherExpensesMonth + dressPurchaseMonth);
-    const todayExpenses = round2(otherExpensesToday + dressPurchaseToday);
+    let tailorCostTotal = 0;
+    let tailorCostMonth = 0;
+    let tailorCostToday = 0;
+    let tailorBalanceDue = 0;
+
+    for (const tc of allTailorCosts) {
+      const amt = Number(tc.totalAmount) || 0;
+      const due = Number(tc.balanceDue) || 0;
+      tailorCostTotal += amt;
+      tailorBalanceDue += due;
+      if (tc.entryDate?.startsWith(monthPrefix)) tailorCostMonth += amt;
+      if (tc.entryDate === todayStr) tailorCostToday += amt;
+    }
+
+    const totalExpenses = round2(otherExpensesTotal + dressPurchaseTotal + tailorCostTotal);
+    const thisMonthExpenses = round2(otherExpensesMonth + dressPurchaseMonth + tailorCostMonth);
+    const todayExpenses = round2(otherExpensesToday + dressPurchaseToday + tailorCostToday);
     const netCashFlow = round2(totalRevenue - totalExpenses);
 
     // Sales & Expenses over last 7 days
@@ -115,11 +134,14 @@ export const getDashboardStats = async (
       const dayDressExpenses = allDressPurchases
         .filter((p) => p.purchaseDate === dateStr)
         .reduce((sum, p) => sum + (Number(p.totalAmount) || 0), 0);
+      const dayTailorCosts = allTailorCosts
+        .filter((t) => t.entryDate === dateStr)
+        .reduce((sum, t) => sum + (Number(t.totalAmount) || 0), 0);
 
       last7Days.push({
         date: dateStr,
         sales: round2(daySales),
-        expenses: round2(dayOtherExpenses + dayDressExpenses),
+        expenses: round2(dayOtherExpenses + dayDressExpenses + dayTailorCosts),
         orders: dayOrders.length,
       });
     }
@@ -146,6 +168,9 @@ export const getDashboardStats = async (
         dressPurchaseTotal: round2(dressPurchaseTotal),
         dressPurchaseMonth: round2(dressPurchaseMonth),
         dealerBalanceDue: round2(dealerBalanceDue),
+        tailorCostTotal: round2(tailorCostTotal),
+        tailorCostMonth: round2(tailorCostMonth),
+        tailorBalanceDue: round2(tailorBalanceDue),
         totalPurchasedPieces,
         netCashFlow,
       },
