@@ -5,6 +5,7 @@ import {
   BillDiscountType,
   BillItemType,
   BillPaymentMethod,
+  IBill,
   IBillItem,
 } from '../models/Bill.js';
 import { Product } from '../models/Product.js';
@@ -151,6 +152,7 @@ export const createBill = async (
       amountReceived,
       paymentStatus,
       notes,
+      replaceInvoiceId,
     } = req.body;
 
     if (!Array.isArray(items) || items.length === 0) {
@@ -271,10 +273,40 @@ export const createBill = async (
         : 0;
 
     const safeStatus = paymentStatus === 'Pending' ? 'Pending' : 'Paid';
-    const invoiceNumber = await generateNextInvoiceNumber();
 
-    const bill = await Bill.create({
-      invoiceNumber,
+    // Reopen & edit an existing invoice (keeps the same invoice number)
+    let existingBill: IBill | null = null;
+    if (typeof replaceInvoiceId === 'string' && replaceInvoiceId.trim()) {
+      if (req.user.role !== 'admin' && req.user.role !== 'manager') {
+        sendError(res, 'Only admin or manager can edit an existing invoice.', 403);
+        return;
+      }
+      if (!mongoose.Types.ObjectId.isValid(replaceInvoiceId)) {
+        sendError(res, 'Invalid invoice selected for editing.', 400);
+        return;
+      }
+      existingBill = await Bill.findById(replaceInvoiceId);
+      if (!existingBill) {
+        sendError(res, 'Invoice to edit was not found.', 404);
+        return;
+      }
+
+      // Put back stock from the old items before applying the new items
+      if (existingBill.paymentStatus !== 'Voided') {
+        for (const it of existingBill.items) {
+          if (it.itemType === 'product' && it.productId) {
+            await adjustVariantAndProductStock(
+              it.productId,
+              it.variantId,
+              it.variantSku,
+              it.quantity
+            );
+          }
+        }
+      }
+    }
+
+    const billData = {
       customerName:
         typeof customerName === 'string' && customerName.trim()
           ? customerName.trim()
@@ -293,17 +325,34 @@ export const createBill = async (
       taxAmount,
       advancePaid: safeAdvancePaid,
       grandTotal,
-      stitchingOrderId: validStitchingOrderId,
-      stitchingOrderNumber: cleanStitchingOrderNumber,
+      stitchingOrderId: validStitchingOrderId || existingBill?.stitchingOrderId,
+      stitchingOrderNumber: cleanStitchingOrderNumber || existingBill?.stitchingOrderNumber || '',
       paymentMethod: safePaymentMethod,
       amountReceived: safeAmountReceived,
       changeDue,
       paymentStatus: safeStatus,
       notes: typeof notes === 'string' ? notes.trim() : '',
-      cashier: req.user._id,
-      cashierName: `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim() || req.user.email,
-      cashierRole: req.user.role,
-    });
+    };
+
+    let bill;
+    if (existingBill) {
+      bill = await Bill.findByIdAndUpdate(existingBill._id, { $set: billData }, { new: true });
+    } else {
+      const invoiceNumber = await generateNextInvoiceNumber();
+      bill = await Bill.create({
+        invoiceNumber,
+        ...billData,
+        cashier: req.user._id,
+        cashierName:
+          `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim() || req.user.email,
+        cashierRole: req.user.role,
+      });
+    }
+
+    if (!bill) {
+      sendError(res, 'Could not save invoice.', 500);
+      return;
+    }
 
     // Safely decrement stock on the exact selected variant (using $elemMatch + arrayFilters)
     // and sync top-level product stock
@@ -329,9 +378,11 @@ export const createBill = async (
 
     sendSuccess(
       res,
-      `Invoice ${bill.invoiceNumber} generated successfully`,
+      existingBill
+        ? `Invoice ${bill.invoiceNumber} updated successfully`
+        : `Invoice ${bill.invoiceNumber} generated successfully`,
       { invoice: bill },
-      201
+      existingBill ? 200 : 201
     );
   } catch (error) {
     next(error);
