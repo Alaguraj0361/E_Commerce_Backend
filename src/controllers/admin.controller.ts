@@ -647,78 +647,110 @@ export const getProfitReport = async (
       };
     });
 
-    const posSaleRows = allBills.map((bill: any) => {
-      const isCancelled = bill.paymentStatus === 'Voided';
-
-      const itemsBreakdown = (bill.items || []).map((item: any) => {
-        const qty = Math.max(1, Number(item.quantity) || 1);
-        const unitSalePrice = round2(Number(item.unitPrice) || 0);
-        const { unitPurchaseCost, costMissing, productImage } = resolveUnitCost(
-          item.productId,
-          item.sku || item.variantSku,
-          item.costPrice
+    const posSaleRows = allBills
+      .map((bill: any) => {
+        const isCancelled = bill.paymentStatus === 'Voided';
+        const isStitchingLinkedBill = Boolean(
+          bill.stitchingOrderId || bill.stitchingOrderNumber
         );
-        const lineSaleTotal = round2(Number(item.lineTotal) || unitSalePrice * qty);
-        const linePurchaseCost = round2(unitPurchaseCost * qty);
-        const lineProfit = round2(lineSaleTotal - linePurchaseCost);
+
+        const rawItems = Array.isArray(bill.items) ? bill.items : [];
+        const productOnlyItems = rawItems.filter((item: any) => {
+          const type = item.itemType || 'product';
+          if (type !== 'product') return false;
+          if (isStitchingLinkedBill && !item.productId) return false;
+          return true;
+        });
+
+        // Exclude stitching-only / custom-only POS bills from Readymade Profit report
+        if (productOnlyItems.length === 0) {
+          return null;
+        }
+
+        const itemsBreakdown = productOnlyItems.map((item: any) => {
+          const qty = Math.max(1, Number(item.quantity) || 1);
+          const unitSalePrice = round2(Number(item.unitPrice) || 0);
+          const { unitPurchaseCost, costMissing, productImage } = resolveUnitCost(
+            item.productId,
+            item.sku || item.variantSku,
+            item.costPrice
+          );
+          const lineSaleTotal = round2(Number(item.lineTotal) || unitSalePrice * qty);
+          const linePurchaseCost = round2(unitPurchaseCost * qty);
+          const lineProfit = round2(lineSaleTotal - linePurchaseCost);
+          const marginPercent =
+            lineSaleTotal > 0 ? round2((lineProfit / lineSaleTotal) * 100) : 0;
+
+          return {
+            productId: item.productId ? String(item.productId) : undefined,
+            itemType: 'product' as const,
+            name: item.name,
+            sku: item.variantSku || item.sku || '',
+            image: productImage,
+            quantity: qty,
+            unitSalePrice,
+            unitPurchaseCost,
+            lineSaleTotal,
+            linePurchaseCost,
+            lineProfit,
+            marginPercent,
+            costMissing,
+          };
+        });
+
+        const productGrossTotal = round2(
+          itemsBreakdown.reduce((sum: number, it: any) => sum + it.lineSaleTotal, 0)
+        );
+        const fullBillSubtotal = round2(
+          Number(bill.subtotal) ||
+            rawItems.reduce(
+              (sum: number, it: any) =>
+                sum + (Number(it.lineTotal) || (Number(it.unitPrice) || 0) * Math.max(1, Number(it.quantity) || 1)),
+              0
+            )
+        );
+        const fullBillDiscount = round2(Number(bill.discountAmount) || 0);
+        const isMixedBill = productOnlyItems.length < rawItems.length;
+        const grossSaleAmount = productGrossTotal;
+        const discountAmount = isMixedBill
+          ? fullBillSubtotal > 0
+            ? round2(fullBillDiscount * (productGrossTotal / fullBillSubtotal))
+            : 0
+          : fullBillDiscount;
+        const netSaleAmount = round2(Math.max(0, grossSaleAmount - discountAmount));
+        const totalPurchaseCost = round2(
+          itemsBreakdown.reduce((sum: number, it: any) => sum + it.linePurchaseCost, 0)
+        );
+        const profit = isCancelled ? 0 : round2(netSaleAmount - totalPurchaseCost);
         const marginPercent =
-          lineSaleTotal > 0 ? round2((lineProfit / lineSaleTotal) * 100) : 0;
+          !isCancelled && netSaleAmount > 0 ? round2((profit / netSaleAmount) * 100) : 0;
 
         return {
-          productId: item.productId ? String(item.productId) : undefined,
-          itemType: (item.itemType || 'product') as 'product' | 'stitching' | 'custom',
-          name: item.name,
-          sku: item.variantSku || item.sku || '',
-          image: productImage,
-          quantity: qty,
-          unitSalePrice,
-          unitPurchaseCost,
-          lineSaleTotal,
-          linePurchaseCost,
-          lineProfit,
+          _id: bill._id.toString(),
+          channel: 'pos' as const,
+          orderNumber: bill.invoiceNumber,
+          customerName: bill.customerName || 'Walk-in Customer',
+          customerPhone: bill.customerPhone || '',
+          createdAt: bill.createdAt,
+          paymentMethod: bill.paymentMethod || 'Cash',
+          paymentStatus: bill.paymentStatus || 'Paid',
+          orderStatus: bill.paymentStatus === 'Voided' ? 'Voided' : 'Completed',
+          isCancelled,
+          itemsCount: itemsBreakdown.reduce((sum: number, it: any) => sum + it.quantity, 0),
+          items: itemsBreakdown,
+          grossSaleAmount,
+          discountAmount,
+          netSaleAmount,
+          taxAmount: isMixedBill ? 0 : round2(Number(bill.taxAmount) || 0),
+          shippingFee: 0,
+          grandTotal: isMixedBill ? netSaleAmount : round2(Number(bill.grandTotal) || netSaleAmount),
+          totalPurchaseCost,
+          profit,
           marginPercent,
-          costMissing: item.itemType === 'product' ? costMissing : false,
+          hasMissingCost: itemsBreakdown.some((it: any) => it.costMissing),
         };
-      });
-
-      const grossSaleAmount = round2(
-        Number(bill.subtotal) ||
-          itemsBreakdown.reduce((sum: number, it: any) => sum + it.lineSaleTotal, 0)
-      );
-      const discountAmount = round2(Number(bill.discountAmount) || 0);
-      const netSaleAmount = round2(Math.max(0, grossSaleAmount - discountAmount));
-      const totalPurchaseCost = round2(
-        itemsBreakdown.reduce((sum: number, it: any) => sum + it.linePurchaseCost, 0)
-      );
-      const profit = isCancelled ? 0 : round2(netSaleAmount - totalPurchaseCost);
-      const marginPercent =
-        !isCancelled && netSaleAmount > 0 ? round2((profit / netSaleAmount) * 100) : 0;
-
-      return {
-        _id: bill._id.toString(),
-        channel: 'pos' as const,
-        orderNumber: bill.invoiceNumber,
-        customerName: bill.customerName || 'Walk-in Customer',
-        customerPhone: bill.customerPhone || '',
-        createdAt: bill.createdAt,
-        paymentMethod: bill.paymentMethod || 'Cash',
-        paymentStatus: bill.paymentStatus || 'Paid',
-        orderStatus: bill.paymentStatus === 'Voided' ? 'Voided' : 'Completed',
-        isCancelled,
-        itemsCount: itemsBreakdown.reduce((sum: number, it: any) => sum + it.quantity, 0),
-        items: itemsBreakdown,
-        grossSaleAmount,
-        discountAmount,
-        netSaleAmount,
-        taxAmount: round2(Number(bill.taxAmount) || 0),
-        shippingFee: 0,
-        grandTotal: round2(Number(bill.grandTotal) || netSaleAmount),
-        totalPurchaseCost,
-        profit,
-        marginPercent,
-        hasMissingCost: itemsBreakdown.some((it: any) => it.costMissing),
-      };
-    });
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
 
     const saleOrders = [...onlineSaleRows, ...posSaleRows].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
