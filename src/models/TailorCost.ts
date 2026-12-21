@@ -4,6 +4,7 @@ import { UserRole } from './User.js';
 export const TAILOR_COST_WORKER_TYPES = [
   'Blouse Tailor',
   'Aari Designer',
+  'Saree Pre-Pleating',
   'Own Tailor',
 ] as const;
 

@@ -40,9 +40,11 @@ export const getProducts = async (
 
     // Search query (escaped to prevent ReDoS)
     if (search && typeof search === 'string' && search.trim() !== '') {
-      const safeSearch = escapeRegex(search);
+      const safeSearch = escapeRegex(search.trim());
       query.$or = [
         { name: { $regex: safeSearch, $options: 'i' } },
+        { sku: { $regex: safeSearch, $options: 'i' } },
+        { 'variants.sku': { $regex: safeSearch, $options: 'i' } },
         { description: { $regex: safeSearch, $options: 'i' } },
         { tags: { $in: [new RegExp(safeSearch, 'i')] } },
       ];

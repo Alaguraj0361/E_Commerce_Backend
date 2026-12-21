@@ -194,6 +194,7 @@ export const getTailorCosts = async (
     let allTimeTotal = 0;
     let blouseTailorTotal = 0;
     let aariDesignerTotal = 0;
+    let sareePrePleatingTotal = 0;
     let ownTailorTotal = 0;
     let totalBalanceDue = 0;
     let totalPieces = 0;
@@ -213,6 +214,7 @@ export const getTailorCosts = async (
 
       if (rec.workerType === 'Blouse Tailor') blouseTailorTotal += amt;
       else if (rec.workerType === 'Aari Designer') aariDesignerTotal += amt;
+      else if (rec.workerType === 'Saree Pre-Pleating') sareePrePleatingTotal += amt;
       else if (rec.workerType === 'Own Tailor') ownTailorTotal += amt;
     }
 
@@ -223,6 +225,7 @@ export const getTailorCosts = async (
         allTimeTotal: round2(allTimeTotal),
         blouseTailorTotal: round2(blouseTailorTotal),
         aariDesignerTotal: round2(aariDesignerTotal),
+        sareePrePleatingTotal: round2(sareePrePleatingTotal),
         ownTailorTotal: round2(ownTailorTotal),
         totalBalanceDue: round2(totalBalanceDue),
         totalPieces,
