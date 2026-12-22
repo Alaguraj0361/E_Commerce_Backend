@@ -16,29 +16,29 @@ import { sendError, sendSuccess } from '../utils/apiResponse.js';
 const round2 = (num: number): number => Math.round(num * 100) / 100;
 const escapeRegex = (str: string): string => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const generateNextInvoiceNumber = async (): Promise<string> => {
+const generateNextInvoiceNumber = async (isStitchingBill: boolean): Promise<string> => {
   const year = new Date().getFullYear();
-  const prefix = `NF-${year}-`;
-  const latest = await Bill.findOne({
+  const prefix = isStitchingBill ? `NF-${year}-` : `NFP-${year}-`;
+
+  const existingBills = await Bill.find({
     invoiceNumber: { $regex: `^${prefix}` },
   })
-    .sort({ createdAt: -1 })
     .select('invoiceNumber')
     .lean();
 
-  let nextSeq = 1;
-  if (latest?.invoiceNumber) {
-    const tail = latest.invoiceNumber.replace(prefix, '');
+  let maxSeq = 0;
+  for (const b of existingBills) {
+    if (!b.invoiceNumber) continue;
+    const tail = b.invoiceNumber.replace(prefix, '');
     const parsed = parseInt(tail, 10);
-    if (!Number.isNaN(parsed) && parsed >= 1) {
-      nextSeq = parsed + 1;
+    if (!Number.isNaN(parsed) && parsed > maxSeq) {
+      maxSeq = parsed;
     }
-  } else {
-    const count = await Bill.countDocuments();
-    nextSeq = count + 1;
   }
 
-  for (let attempt = 0; attempt < 10; attempt++) {
+  const nextSeq = maxSeq + 1;
+
+  for (let attempt = 0; attempt < 20; attempt++) {
     const candidate = `${prefix}${String(nextSeq + attempt).padStart(4, '0')}`;
     const exists = await Bill.exists({ invoiceNumber: candidate });
     if (!exists) return candidate;
@@ -334,11 +334,17 @@ export const createBill = async (
       notes: typeof notes === 'string' ? notes.trim() : '',
     };
 
+    const isStitchingBill = Boolean(
+      validStitchingOrderId ||
+        cleanStitchingOrderNumber ||
+        normalizedItems.some((it) => it.itemType === 'stitching')
+    );
+
     let bill;
     if (existingBill) {
       bill = await Bill.findByIdAndUpdate(existingBill._id, { $set: billData }, { new: true });
     } else {
-      const invoiceNumber = await generateNextInvoiceNumber();
+      const invoiceNumber = await generateNextInvoiceNumber(isStitchingBill);
       bill = await Bill.create({
         invoiceNumber,
         ...billData,
