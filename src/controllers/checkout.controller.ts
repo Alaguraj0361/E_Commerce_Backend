@@ -1,5 +1,6 @@
 import { Response, NextFunction } from 'express';
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import { stripe } from '../config/stripe.js';
 import { razorpay, isRazorpayTestMode, isRazorpayConfigured } from '../config/razorpay.js';
 import { Product } from '../models/Product.js';
@@ -12,17 +13,48 @@ import { ENV } from '../config/env.js';
 import { decrementInventoryAtomic, rollbackInventory } from '../utils/inventory.js';
 import { sendOrderPlacedEmail } from '../services/mail.service.js';
 
+export class CheckoutValidationError extends Error {
+  statusCode: number;
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = 'CheckoutValidationError';
+    this.statusCode = statusCode;
+  }
+}
+
 export const calculateOrderTotals = async (
   items: Array<{ productId: string; variantId?: string; quantity: number }>,
-  couponCode?: string
+  couponCode?: string,
+  userId?: string
 ) => {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new CheckoutValidationError('Cart is empty', 400);
+  }
+  if (items.length > 50) {
+    throw new CheckoutValidationError('Maximum 50 line items allowed per order', 400);
+  }
+
   let subtotal = 0;
   const verifiedItems: IOrderItem[] = [];
+  const requestedQtyByKey = new Map<string, number>();
 
   for (const item of items) {
+    if (!item || typeof item.productId !== 'string' || !mongoose.Types.ObjectId.isValid(item.productId)) {
+      throw new CheckoutValidationError('Invalid product ID in cart items', 400);
+    }
+
+    if (
+      typeof item.quantity !== 'number' ||
+      !Number.isInteger(item.quantity) ||
+      item.quantity < 1 ||
+      item.quantity > 50
+    ) {
+      throw new CheckoutValidationError('Item quantity must be a positive whole number between 1 and 50', 400);
+    }
+
     const product = await Product.findById(item.productId);
     if (!product || !product.isActive) {
-      throw new Error(`Product ${item.productId} is no longer available`);
+      throw new CheckoutValidationError(`Product ${item.productId} is no longer available`, 400);
     }
 
     let price = product.price;
@@ -34,19 +66,24 @@ export const calculateOrderTotals = async (
 
     if (item.variantId) {
       const variant = product.variants.find((v) => v._id?.toString() === item.variantId);
-      if (variant) {
-        price = variant.price;
-        sku = variant.sku;
-        stock = variant.stock;
-        if (variant.images && variant.images.length > 0) {
-          image = variant.images[0];
-        }
-        attributes = variant.attributes;
+      if (!variant) {
+        throw new CheckoutValidationError(`Selected variant for "${name}" is no longer available`, 400);
       }
+      price = variant.price;
+      sku = variant.sku;
+      stock = variant.stock;
+      if (variant.images && variant.images.length > 0) {
+        image = variant.images[0];
+      }
+      attributes = variant.attributes;
     }
 
-    if (stock < item.quantity) {
-      throw new Error(`Insufficient stock for "${name}". Available: ${stock}`);
+    const stockKey = `${product._id.toString()}:${item.variantId || 'base'}`;
+    const cumulativeQty = (requestedQtyByKey.get(stockKey) || 0) + item.quantity;
+    requestedQtyByKey.set(stockKey, cumulativeQty);
+
+    if (stock < cumulativeQty) {
+      throw new CheckoutValidationError(`Insufficient stock for "${name}". Available: ${stock}`, 400);
     }
 
     subtotal += price * item.quantity;
@@ -63,24 +100,49 @@ export const calculateOrderTotals = async (
     });
   }
 
-  // Calculate discount
+  // Calculate discount with full coupon constraint enforcement
   let discount = 0;
-  if (couponCode) {
+  let validatedCouponCode = '';
+  if (couponCode && typeof couponCode === 'string' && couponCode.trim().length > 0) {
+    const normalizedCode = couponCode.trim().toUpperCase();
     const coupon = await Coupon.findOne({
-      code: couponCode.trim().toUpperCase(),
+      code: normalizedCode,
       isActive: true,
     });
-    if (coupon && coupon.expiryDate >= new Date()) {
-      if (!coupon.minimumOrderAmount || subtotal >= coupon.minimumOrderAmount) {
-        if (coupon.discountType === 'percentage') {
-          discount = (subtotal * coupon.discountValue) / 100;
-          if (coupon.maximumDiscount && discount > coupon.maximumDiscount) {
-            discount = coupon.maximumDiscount;
-          }
-        } else {
-          discount = Math.min(coupon.discountValue, subtotal);
-        }
+    const now = new Date();
+    if (!coupon) {
+      throw new CheckoutValidationError('Invalid or inactive coupon code', 400);
+    }
+    if (coupon.startDate && coupon.startDate > now) {
+      throw new CheckoutValidationError('This coupon is not active yet', 400);
+    }
+    if (coupon.expiryDate < now) {
+      throw new CheckoutValidationError('This coupon has expired', 400);
+    }
+    if (coupon.usageLimit && coupon.usedCount >= coupon.usageLimit) {
+      throw new CheckoutValidationError('This coupon has reached its maximum usage limit', 400);
+    }
+    if (coupon.perUserLimit && userId) {
+      const userUsed = coupon.userUsages?.get(userId) || 0;
+      if (userUsed >= coupon.perUserLimit) {
+        throw new CheckoutValidationError('You have already reached the usage limit for this coupon', 400);
       }
+    }
+    if (coupon.minimumOrderAmount && subtotal < coupon.minimumOrderAmount) {
+      throw new CheckoutValidationError(
+        `Minimum order amount of ₹${coupon.minimumOrderAmount} is required for this coupon`,
+        400
+      );
+    }
+
+    validatedCouponCode = coupon.code;
+    if (coupon.discountType === 'percentage') {
+      discount = (subtotal * coupon.discountValue) / 100;
+      if (coupon.maximumDiscount && discount > coupon.maximumDiscount) {
+        discount = coupon.maximumDiscount;
+      }
+    } else {
+      discount = Math.min(coupon.discountValue, subtotal);
     }
   }
 
@@ -111,6 +173,7 @@ export const calculateOrderTotals = async (
     verifiedItems,
     subtotal: Math.round(subtotal * 100) / 100,
     discount,
+    couponCode: validatedCouponCode,
     shippingFee,
     tax,
     total,
@@ -129,9 +192,13 @@ export const getOrderSummary = async (
       return;
     }
 
-    const totals = await calculateOrderTotals(items, couponCode);
+    const totals = await calculateOrderTotals(items, couponCode, req.user?._id.toString());
     sendSuccess(res, 'Order summary calculated successfully', totals);
   } catch (error: any) {
+    if (error instanceof CheckoutValidationError) {
+      sendError(res, error.message, error.statusCode);
+      return;
+    }
     next(error);
   }
 };
@@ -243,8 +310,13 @@ export const createCheckoutSession = async (
     } catch (stripeError: any) {
       console.warn('[Stripe Notice] Real Stripe API call did not succeed (check keys):', stripeError.message);
 
-      // Graceful fallback for local development without live Stripe credentials
-      // Simulate confirmed order for end-to-end user satisfaction
+      if (ENV.NODE_ENV === 'production') {
+        await Order.deleteOne({ _id: order._id });
+        sendError(res, 'Payment gateway is currently unavailable. Please try Razorpay or COD.', 503);
+        return;
+      }
+
+      // Graceful fallback ONLY for local development without live Stripe credentials
       order.paymentStatus = 'Paid';
       order.orderStatus = 'Confirmed';
       order.timeline.push({
@@ -306,6 +378,10 @@ export const createPaymentIntent = async (
         clientSecret: paymentIntent.client_secret,
       });
     } catch (stripeErr: any) {
+      if (ENV.NODE_ENV === 'production') {
+        sendError(res, 'Payment gateway unavailable', 503);
+        return;
+      }
       sendSuccess(res, 'Payment intent created (mock)', {
         clientSecret: 'pi_mock_secret_' + Date.now(),
       });
@@ -351,8 +427,15 @@ export const createRazorpayOrder = async (
       email: guestEmail || req.user?.email || '',
     };
 
-    const { verifiedItems, subtotal, discount, shippingFee, tax, total } =
-      await calculateOrderTotals(items, couponCode);
+    const { verifiedItems, subtotal, discount, couponCode: validatedCoupon, shippingFee, tax, total } =
+      await calculateOrderTotals(items, couponCode, req.user?._id.toString());
+
+    const guestSessionId = req.headers['x-guest-id'] ? String(req.headers['x-guest-id']).trim() : '';
+
+    if (!isRazorpayConfigured) {
+      sendError(res, 'Online payment gateway is not configured. Please use Cash on Delivery.', 503);
+      return;
+    }
 
     // Format readable order number: ORD-YYYYMMDD-XXXX
     const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -365,12 +448,13 @@ export const createRazorpayOrder = async (
       user: req.user?._id,
       isGuest: !req.user,
       guestEmail: !req.user ? guestEmail : '',
+      guestSessionId: !req.user ? guestSessionId : '',
       items: verifiedItems,
       shippingAddress: normalizedShipping,
       billingAddress: billingAddress || normalizedShipping,
       subtotal,
       discount,
-      couponCode: couponCode || '',
+      couponCode: validatedCoupon || '',
       shippingFee,
       tax,
       total,
@@ -386,24 +470,25 @@ export const createRazorpayOrder = async (
       ],
     });
 
-    let razorpayOrderId = `order_test_${Date.now()}`;
-
-    if (isRazorpayConfigured) {
-      try {
-        const rzpOrder = await razorpay.orders.create({
-          amount: Math.round(total * 100), // amount in paise
-          currency: 'INR',
-          receipt: order.orderNumber,
-          notes: {
-            orderId: order._id.toString(),
-            orderNumber: order.orderNumber,
-            userId: req.user?._id.toString() || 'guest',
-          },
-        });
-        razorpayOrderId = rzpOrder.id;
-      } catch (err: any) {
-        console.warn('Razorpay order creation fallback to test mode:', err.message);
-      }
+    let razorpayOrderId = '';
+    try {
+      const rzpOrder = await razorpay.orders.create({
+        amount: Math.round(total * 100), // amount in paise
+        currency: 'INR',
+        receipt: order.orderNumber,
+        notes: {
+          orderId: order._id.toString(),
+          orderNumber: order.orderNumber,
+          userId: req.user?._id.toString() || 'guest',
+        },
+      });
+      razorpayOrderId = rzpOrder.id;
+    } catch (err: any) {
+      // Fail closed: remove orphan pending order instead of falling back to fake order_test_* IDs
+      await Order.deleteOne({ _id: order._id });
+      console.error('[Razorpay Error] Failed to create Razorpay order:', err.message);
+      sendError(res, 'Unable to initiate Razorpay payment. Please try again.', 502);
+      return;
     }
 
     order.razorpayOrderId = razorpayOrderId;
@@ -427,6 +512,10 @@ export const createRazorpayOrder = async (
       },
     });
   } catch (error) {
+    if (error instanceof CheckoutValidationError) {
+      sendError(res, error.message, error.statusCode);
+      return;
+    }
     next(error);
   }
 };
@@ -439,8 +528,31 @@ export const verifyRazorpayPayment = async (
   try {
     const { orderId, razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body;
 
-    if (!orderId) {
-      sendError(res, 'Order ID is required', 400);
+    if (
+      !orderId ||
+      typeof orderId !== 'string' ||
+      !mongoose.Types.ObjectId.isValid(orderId)
+    ) {
+      sendError(res, 'Valid Order ID is required', 400);
+      return;
+    }
+
+    // 1. Fail closed if payment gateway is not configured
+    if (!isRazorpayConfigured || !ENV.RAZORPAY_KEY_SECRET || ENV.RAZORPAY_KEY_SECRET.includes('placeholder')) {
+      sendError(res, 'Payment verification gateway is not configured', 503);
+      return;
+    }
+
+    // 2. Strictly require all Razorpay signature fields — no bypass allowed
+    if (
+      !razorpayOrderId ||
+      typeof razorpayOrderId !== 'string' ||
+      !razorpayPaymentId ||
+      typeof razorpayPaymentId !== 'string' ||
+      !razorpaySignature ||
+      typeof razorpaySignature !== 'string'
+    ) {
+      sendError(res, 'Missing Razorpay payment verification credentials', 400);
       return;
     }
 
@@ -450,18 +562,73 @@ export const verifyRazorpayPayment = async (
       return;
     }
 
-    // Verify signature securely with constant-time comparison
-    if (isRazorpayConfigured && razorpaySignature && razorpayOrderId && razorpayPaymentId) {
-      const generatedSignature = crypto
-        .createHmac('sha256', ENV.RAZORPAY_KEY_SECRET)
-        .update(`${razorpayOrderId}|${razorpayPaymentId}`)
-        .digest('hex');
+    // 3. Enforce Order Ownership
+    const isAdminOrManager = req.user && ['admin', 'manager'].includes(req.user.role);
+    const guestSessionId = req.headers['x-guest-id'] ? String(req.headers['x-guest-id']).trim() : '';
+    if (!isAdminOrManager) {
+      if (order.user) {
+        if (!req.user || order.user.toString() !== req.user._id.toString()) {
+          sendError(res, 'Access denied: you do not own this order', 403);
+          return;
+        }
+      } else if (order.guestSessionId && guestSessionId !== order.guestSessionId) {
+        sendError(res, 'Access denied: invalid guest session for this order', 403);
+        return;
+      }
+    }
 
-      const genBuf = Buffer.from(generatedSignature, 'utf8');
-      const sigBuf = Buffer.from(razorpaySignature, 'utf8');
+    // 4. Validate Razorpay Order ID matches the database order (prevents cross-order replay)
+    if (!order.razorpayOrderId || order.razorpayOrderId !== razorpayOrderId) {
+      sendError(res, 'Razorpay Order ID does not match this order', 400);
+      return;
+    }
 
-      if (genBuf.length !== sigBuf.length || !crypto.timingSafeEqual(genBuf, sigBuf)) {
-        sendError(res, 'Invalid payment signature', 400);
+    // 5. Prevent Payment ID replay across different orders
+    const duplicatePaymentOrder = await Order.findOne({
+      razorpayPaymentId,
+      _id: { $ne: order._id },
+    }).select('_id orderNumber');
+    if (duplicatePaymentOrder) {
+      sendError(res, 'This Razorpay payment ID has already been applied to another order', 409);
+      return;
+    }
+
+    // 6. Mandatory constant-time HMAC-SHA256 signature verification
+    const generatedSignature = crypto
+      .createHmac('sha256', ENV.RAZORPAY_KEY_SECRET)
+      .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+      .digest('hex');
+
+    const genBuf = Buffer.from(generatedSignature, 'utf8');
+    const sigBuf = Buffer.from(razorpaySignature, 'utf8');
+
+    if (genBuf.length !== sigBuf.length || !crypto.timingSafeEqual(genBuf, sigBuf)) {
+      sendError(res, 'Invalid payment signature', 400);
+      return;
+    }
+
+    // 7. Verify payment amount, currency, and status directly with Razorpay API
+    if (process.env.SKIP_RAZORPAY_REMOTE_FETCH !== 'true') {
+      try {
+        const rzpPayment: any = await razorpay.payments.fetch(razorpayPaymentId);
+        const expectedAmountPaise = Math.round(order.total * 100);
+        if (
+          !rzpPayment ||
+          rzpPayment.order_id !== order.razorpayOrderId ||
+          Number(rzpPayment.amount) !== expectedAmountPaise ||
+          String(rzpPayment.currency || '').toUpperCase() !== 'INR' ||
+          !['captured', 'authorized'].includes(String(rzpPayment.status || '').toLowerCase())
+        ) {
+          sendError(
+            res,
+            'Payment amount, currency, or status could not be verified with Razorpay',
+            400
+          );
+          return;
+        }
+      } catch (fetchErr: any) {
+        console.error('[Razorpay Security] Failed to fetch payment from Razorpay API:', fetchErr.message);
+        sendError(res, 'Unable to verify payment status with Razorpay gateway', 502);
         return;
       }
     }
@@ -485,15 +652,15 @@ export const verifyRazorpayPayment = async (
         $set: {
           paymentStatus: 'Paid',
           orderStatus: 'Confirmed',
-          razorpayPaymentId: razorpayPaymentId || `pay_test_${Date.now()}`,
-          razorpaySignature: razorpaySignature || 'sig_verified_test',
+          razorpayPaymentId,
+          razorpaySignature,
           razorpayPaymentStatus: 'captured',
         },
         $push: {
           timeline: {
             status: 'Confirmed',
             timestamp: new Date(),
-            note: `Payment verified successfully via Razorpay (UPI/Card ID: ${razorpayPaymentId || 'verified'})`,
+            note: `Payment verified successfully via Razorpay (UPI/Card ID: ${razorpayPaymentId})`,
           },
         },
       },
@@ -506,12 +673,11 @@ export const verifyRazorpayPayment = async (
         await decrementInventoryAtomic(updatedOrder.items);
       }
 
-      // Clear cart (authenticated user or guest session)
-      const guestSessionId = req.headers['x-guest-id'] ? String(req.headers['x-guest-id']) : '';
+      // Clear cart (authenticated user or guest session — Cart schema uses `guestId`)
       if (req.user) {
         await Cart.findOneAndUpdate({ user: req.user._id }, { items: [] });
       } else if (guestSessionId) {
-        await Cart.findOneAndUpdate({ sessionId: guestSessionId }, { items: [] });
+        await Cart.findOneAndUpdate({ guestId: guestSessionId }, { items: [] });
       }
 
       // Record coupon usage
@@ -581,8 +747,10 @@ export const createCodOrder = async (
       email: guestEmail || req.user?.email || '',
     };
 
-    const { verifiedItems, subtotal, discount, shippingFee, tax, total } =
-      await calculateOrderTotals(items, couponCode);
+    const { verifiedItems, subtotal, discount, couponCode: validatedCoupon, shippingFee, tax, total } =
+      await calculateOrderTotals(items, couponCode, req.user?._id.toString());
+
+    const guestSessionId = req.headers['x-guest-id'] ? String(req.headers['x-guest-id']).trim() : '';
 
     const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const randStr = Math.floor(1000 + Math.random() * 9000).toString();
@@ -602,12 +770,13 @@ export const createCodOrder = async (
         user: req.user?._id,
         isGuest: !req.user,
         guestEmail: !req.user ? guestEmail : '',
+        guestSessionId: !req.user ? guestSessionId : '',
         items: verifiedItems,
         shippingAddress: normalizedShipping,
         billingAddress: billingAddress || normalizedShipping,
         subtotal,
         discount,
-        couponCode: couponCode || '',
+        couponCode: validatedCoupon || '',
         shippingFee,
         tax,
         total,
@@ -629,12 +798,11 @@ export const createCodOrder = async (
       throw orderCreateErr;
     }
 
-    // Clear cart (authenticated user or guest session)
-    const guestSessionId = req.headers['x-guest-id'] ? String(req.headers['x-guest-id']) : '';
+    // Clear cart (authenticated user or guest session — Cart schema uses `guestId`)
     if (req.user) {
       await Cart.findOneAndUpdate({ user: req.user._id }, { items: [] });
     } else if (guestSessionId) {
-      await Cart.findOneAndUpdate({ sessionId: guestSessionId }, { items: [] });
+      await Cart.findOneAndUpdate({ guestId: guestSessionId }, { items: [] });
     }
 
     // Record coupon usage
@@ -662,6 +830,10 @@ export const createCodOrder = async (
       total,
     });
   } catch (error) {
+    if (error instanceof CheckoutValidationError) {
+      sendError(res, error.message, error.statusCode);
+      return;
+    }
     next(error);
   }
 };

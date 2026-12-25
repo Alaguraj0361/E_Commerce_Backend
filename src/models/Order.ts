@@ -37,6 +37,7 @@ export interface IOrder extends Document {
   user?: mongoose.Types.ObjectId;
   isGuest?: boolean;
   guestEmail?: string;
+  guestSessionId?: string;
   items: IOrderItem[];
   shippingAddress: {
     fullName: string;
@@ -147,6 +148,11 @@ const OrderSchema = new Schema<IOrder>(
       lowercase: true,
       default: '',
     },
+    guestSessionId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     items: [OrderItemSchema],
     shippingAddress: {
       fullName: { type: String, required: true },
@@ -210,7 +216,7 @@ const OrderSchema = new Schema<IOrder>(
     stripePaymentIntentId: { type: String, index: true },
     stripeSessionId: { type: String, index: true },
     razorpayOrderId: { type: String, index: true },
-    razorpayPaymentId: { type: String, index: true },
+    razorpayPaymentId: { type: String, index: { unique: true, sparse: true } },
     razorpaySignature: { type: String },
     razorpayPaymentStatus: {
       type: String,

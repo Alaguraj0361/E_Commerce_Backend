@@ -132,8 +132,38 @@ async function fulfillOrderOnce(
   sourceEvent: string,
   paymentId?: string,
   paymentMethod?: string,
-  paymentDetails?: any
+  paymentDetails?: any,
+  paidAmountPaise?: number,
+  paidCurrency?: string
 ): Promise<boolean> {
+  // Verify captured amount and INR currency match database order total
+  if (typeof paidAmountPaise === 'number') {
+    const expectedPaise = Math.round(order.total * 100);
+    if (paidAmountPaise !== expectedPaise) {
+      console.error(
+        `[Razorpay Webhook Security] Amount mismatch for ${order.orderNumber}: expected ${expectedPaise} paise, got ${paidAmountPaise} paise`
+      );
+      return false;
+    }
+  }
+  if (paidCurrency && paidCurrency.toUpperCase() !== 'INR') {
+    console.error(
+      `[Razorpay Webhook Security] Currency mismatch for ${order.orderNumber}: expected INR, got ${paidCurrency}`
+    );
+    return false;
+  }
+
+  // Prevent payment ID replay across different orders
+  if (paymentId) {
+    const reused = await Order.findOne({ razorpayPaymentId: paymentId, _id: { $ne: order._id } }).select('_id');
+    if (reused) {
+      console.error(
+        `[Razorpay Webhook Security] Replayed payment ID ${paymentId} rejected for order ${order.orderNumber}`
+      );
+      return false;
+    }
+  }
+
   const updatedOrder = await Order.findOneAndUpdate(
     {
       _id: order._id,
@@ -217,13 +247,16 @@ export async function processRazorpayWebhook(
   signature: string | undefined,
   eventIdHeader?: string
 ): Promise<RazorpayWebhookResult> {
-  // 1. Signature Verification
-  if (ENV.RAZORPAY_WEBHOOK_SECRET && !ENV.RAZORPAY_WEBHOOK_SECRET.includes('placeholder')) {
-    const isValid = verifyRazorpaySignature(rawBody, signature, ENV.RAZORPAY_WEBHOOK_SECRET);
-    if (!isValid) {
-      console.warn('[Razorpay Webhook Security] Rejected invalid webhook signature');
-      throw new WebhookSignatureError('Invalid webhook signature');
-    }
+  // 1. Mandatory Fail-Closed Signature Verification
+  if (!ENV.RAZORPAY_WEBHOOK_SECRET || ENV.RAZORPAY_WEBHOOK_SECRET.includes('placeholder')) {
+    console.error('[Razorpay Webhook Security] Rejected webhook: RAZORPAY_WEBHOOK_SECRET is not configured');
+    throw new WebhookSignatureError('Webhook secret is not configured');
+  }
+
+  const isValid = verifyRazorpaySignature(rawBody, signature, ENV.RAZORPAY_WEBHOOK_SECRET);
+  if (!isValid) {
+    console.warn('[Razorpay Webhook Security] Rejected invalid webhook signature');
+    throw new WebhookSignatureError('Invalid webhook signature');
   }
 
   // 2. Parse Payload
@@ -329,7 +362,9 @@ export async function processRazorpayWebhook(
         eventType,
         paymentEntity.id,
         paymentEntity.method,
-        extractPaymentDetails(paymentEntity)
+        extractPaymentDetails(paymentEntity),
+        typeof paymentEntity.amount === 'number' ? paymentEntity.amount : undefined,
+        paymentEntity.currency
       );
 
       return { status: 'ok', event: eventType, orderNumber: order.orderNumber };
@@ -355,7 +390,13 @@ export async function processRazorpayWebhook(
         eventType,
         paymentEntity?.id || order.razorpayPaymentId,
         paymentEntity?.method,
-        extractPaymentDetails(paymentEntity)
+        extractPaymentDetails(paymentEntity),
+        typeof paymentEntity?.amount === 'number'
+          ? paymentEntity.amount
+          : typeof orderEntity?.amount_paid === 'number'
+            ? orderEntity.amount_paid
+            : undefined,
+        paymentEntity?.currency || orderEntity?.currency
       );
 
       return { status: 'ok', event: eventType, orderNumber: order.orderNumber };
