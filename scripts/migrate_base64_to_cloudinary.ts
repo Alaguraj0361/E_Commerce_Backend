@@ -19,20 +19,39 @@ function shortHash(data: string): string {
   return crypto.createHash('sha1').update(data).digest('hex').slice(0, 10);
 }
 
+async function verifyImageUrl(url: string): Promise<{ ok: boolean; status: string; contentType: string; bytes: number }> {
+  try {
+    let res = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(15000) });
+    if (res.status === 405) {
+      res = await fetch(url, { method: 'GET', signal: AbortSignal.timeout(15000) });
+    }
+    const ct = res.headers.get('content-type') || '';
+    const bytes = Number(res.headers.get('content-length') || 0);
+    return {
+      ok: res.ok && ct.startsWith('image/'),
+      status: String(res.status),
+      contentType: ct,
+      bytes,
+    };
+  } catch (err: any) {
+    return { ok: false, status: err?.message || 'FETCH_ERROR', contentType: '', bytes: 0 };
+  }
+}
+
 async function migrateBase64ImagesToCloudinary() {
   if (!ENV.MONGODB_URI) {
     throw new Error('MONGODB_URI is required.');
   }
   if (!isDryRun && !isCloudinaryConfigured()) {
     throw new Error(
-      'Missing Cloudinary credentials. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in backend/.env before running live migration (or pass --dry-run to verify backup & scan).'
+      'Missing Cloudinary credentials. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in backend/.env before running live migration.'
     );
   }
 
-  console.log(`[1/4] Connecting to MongoDB... (mode: ${isDryRun ? 'DRY-RUN (READ-ONLY)' : 'LIVE MIGRATION'})`);
+  console.log(`[1/5] Connecting to MongoDB... (mode: ${isDryRun ? 'DRY-RUN (READ-ONLY)' : 'LIVE TWO-PHASE MIGRATION'})`);
   await mongoose.connect(ENV.MONGODB_URI);
 
-  // Step 1: Create AND validate full JSON backup BEFORE touching any record
+  // PHASE 1: Create AND verify full JSON backup BEFORE touching any record
   const backupDir = path.resolve(process.cwd(), '..', 'backups');
   fs.mkdirSync(backupDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -45,7 +64,7 @@ async function migrateBase64ImagesToCloudinary() {
 
   const backupPayload = {
     createdAt: new Date().toISOString(),
-    mode: isDryRun ? 'dry-run' : 'live-migration',
+    mode: isDryRun ? 'dry-run' : 'live-two-phase-migration',
     counts: {
       products: allProducts.length,
       categories: allCategories.length,
@@ -56,7 +75,6 @@ async function migrateBase64ImagesToCloudinary() {
 
   fs.writeFileSync(backupPath, JSON.stringify(backupPayload, null, 2), 'utf8');
 
-  // Verify backup integrity immediately by re-reading and parsing
   const verifyParsed = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
   const backupBytes = fs.statSync(backupPath).size;
   if (
@@ -64,22 +82,24 @@ async function migrateBase64ImagesToCloudinary() {
     verifyParsed.products?.length !== allProducts.length ||
     verifyParsed.categories?.length !== allCategories.length
   ) {
-    throw new Error('Backup integrity verification failed! Aborting migration.');
+    throw new Error('Backup integrity verification failed! Aborting with 0 DB changes.');
   }
-
   console.log(
-    `[2/4] Backup created & verified OK: ${backupPath} (${(backupBytes / (1024 * 1024)).toFixed(2)} MB, ${allProducts.length} products, ${allCategories.length} categories).`
+    `[2/5] Fresh backup created & verified OK: ${backupPath} (${(backupBytes / (1024 * 1024)).toFixed(2)} MB, ${allProducts.length} products, ${allCategories.length} categories).`
   );
 
+  // PHASE 2: Stage ALL Cloudinary uploads in memory (ZERO DB writes yet!)
   let categoryBase64Count = 0;
   let productBase64Count = 0;
   let variantBase64Count = 0;
   let totalBase64Bytes = 0;
   let alreadyHttpCount = 0;
-  const migratedUrls: Array<{ scope: string; name: string; url: string }> = [];
-  const failedItems: Array<{ scope: string; name: string; error: string }> = [];
 
-  // Step 2: Scan / Migrate Category images
+  const pendingCategoryUpdates: Array<{ _id: any; name: string; newImage: string }> = [];
+  const pendingProductUpdates: Array<{ _id: any; name: string; slug: string; images: any[]; variants: any[] }> = [];
+  const uploadedUrls: Array<{ scope: string; name: string; url: string; publicId: string }> = [];
+  const failedUploads: Array<{ scope: string; name: string; error: string }> = [];
+
   for (const cat of allCategories) {
     if (IS_BASE64_IMAGE(cat.image)) {
       categoryBase64Count++;
@@ -88,12 +108,12 @@ async function migrateBase64ImagesToCloudinary() {
         try {
           const publicId = `cat_${cat._id.toString()}_${shortHash(cat.image)}`;
           const uploaded = await uploadImageToCloudinary(cat.image, 'nalmara/categories', publicId);
-          await Category.updateOne({ _id: cat._id }, { $set: { image: uploaded.url } });
-          migratedUrls.push({ scope: 'category', name: cat.name, url: uploaded.url });
-          console.log(`  [Category] Migrated "${cat.name}" -> ${uploaded.url}`);
+          pendingCategoryUpdates.push({ _id: cat._id, name: cat.name, newImage: uploaded.url });
+          uploadedUrls.push({ scope: 'category', name: cat.name, url: uploaded.url, publicId: uploaded.publicId });
+          console.log(`  [Upload OK] Category "${cat.name}" -> ${uploaded.url}`);
         } catch (err: any) {
-          failedItems.push({ scope: 'category', name: cat.name, error: err?.message || String(err) });
-          console.error(`  [Category FAILED] "${cat.name}": ${err?.message || err}`);
+          failedUploads.push({ scope: 'category', name: cat.name, error: err?.message || String(err) });
+          console.error(`  [Upload FAILED] Category "${cat.name}": ${err?.message || err}`);
         }
       }
     } else if (typeof cat.image === 'string' && cat.image.startsWith('http')) {
@@ -101,9 +121,8 @@ async function migrateBase64ImagesToCloudinary() {
     }
   }
 
-  // Step 3: Scan / Migrate Product images (main + variants) — atomic per-product update for safe retries
   for (const prod of allProducts) {
-    let changed = false;
+    let prodChanged = false;
     const updatedImages = [...(prod.images || [])];
 
     for (let i = 0; i < updatedImages.length; i++) {
@@ -116,11 +135,12 @@ async function migrateBase64ImagesToCloudinary() {
             const publicId = `prod_${prod._id.toString()}_img_${i}_${shortHash(img.url)}`;
             const uploaded = await uploadImageToCloudinary(img.url, 'nalmara/products', publicId);
             updatedImages[i] = { ...img, url: uploaded.url };
-            migratedUrls.push({ scope: `product[${i}]`, name: prod.name, url: uploaded.url });
-            changed = true;
+            uploadedUrls.push({ scope: `product[${i}]`, name: prod.name, url: uploaded.url, publicId: uploaded.publicId });
+            prodChanged = true;
+            console.log(`  [Upload OK] Product "${prod.name}"[${i}] -> ${uploaded.url}`);
           } catch (err: any) {
-            failedItems.push({ scope: `product[${i}]`, name: prod.name, error: err?.message || String(err) });
-            console.error(`  [Product FAILED] "${prod.name}"[${i}]: ${err?.message || err}`);
+            failedUploads.push({ scope: `product[${i}]`, name: prod.name, error: err?.message || String(err) });
+            console.error(`  [Upload FAILED] Product "${prod.name}"[${i}]: ${err?.message || err}`);
           }
         }
       } else if (img?.url?.startsWith('http')) {
@@ -142,11 +162,11 @@ async function migrateBase64ImagesToCloudinary() {
                 const publicId = `prod_${prod._id.toString()}_var_${v}_${j}_${shortHash(vImgs[j])}`;
                 const uploaded = await uploadImageToCloudinary(vImgs[j], 'nalmara/products/variants', publicId);
                 vImgs[j] = uploaded.url;
-                migratedUrls.push({ scope: `variant[${v}][${j}]`, name: prod.name, url: uploaded.url });
-                changed = true;
+                uploadedUrls.push({ scope: `variant[${v}][${j}]`, name: prod.name, url: uploaded.url, publicId: uploaded.publicId });
+                prodChanged = true;
               } catch (err: any) {
-                failedItems.push({ scope: `variant[${v}][${j}]`, name: prod.name, error: err?.message || String(err) });
-                console.error(`  [Variant FAILED] "${prod.name}"[${v}][${j}]: ${err?.message || err}`);
+                failedUploads.push({ scope: `variant[${v}][${j}]`, name: prod.name, error: err?.message || String(err) });
+                console.error(`  [Upload FAILED] Variant "${prod.name}"[${v}][${j}]: ${err?.message || err}`);
               }
             }
           } else if (typeof vImgs[j] === 'string' && vImgs[j].startsWith('http')) {
@@ -157,68 +177,112 @@ async function migrateBase64ImagesToCloudinary() {
       }
     }
 
-    if (!isDryRun && changed) {
-      await Product.updateOne(
-        { _id: prod._id },
-        { $set: { images: updatedImages, variants: updatedVariants } }
-      );
-      console.log(`  [Product] Migrated "${prod.name}" (${prod.slug})`);
+    if (!isDryRun && prodChanged) {
+      pendingProductUpdates.push({
+        _id: prod._id,
+        name: prod.name,
+        slug: prod.slug,
+        images: updatedImages,
+        variants: updatedVariants,
+      });
     }
-  }
-
-  // Step 4: Verify all migrated Cloudinary URLs return HTTP 200 + image/* (live mode only)
-  let verifiedOkCount = 0;
-  const verifyFailures: Array<{ scope: string; name: string; url: string; status: number | string }> = [];
-  if (!isDryRun && migratedUrls.length > 0) {
-    console.log(`[3.5/4] Verifying all ${migratedUrls.length} migrated Cloudinary URLs...`);
-    for (const item of migratedUrls) {
-      try {
-        const res = await fetch(item.url, { method: 'HEAD', signal: AbortSignal.timeout(10000) });
-        const ct = res.headers.get('content-type') || '';
-        if (res.ok && ct.startsWith('image/')) {
-          verifiedOkCount++;
-        } else {
-          verifyFailures.push({ ...item, status: `${res.status} (${ct})` });
-        }
-      } catch (err: any) {
-        verifyFailures.push({ ...item, status: err?.message || 'FETCH_ERR' });
-      }
-    }
-    const reportPath = path.join(backupDir, `cloudinary-migration-report-${stamp}.json`);
-    fs.writeFileSync(
-      reportPath,
-      JSON.stringify(
-        {
-          createdAt: new Date().toISOString(),
-          backupPath,
-          totalMigrated: migratedUrls.length,
-          verifiedOkCount,
-          failedUploads: failedItems,
-          verifyFailures,
-        },
-        null,
-        2
-      ),
-      'utf8'
-    );
-    console.log(`  Migration report saved: ${reportPath}`);
   }
 
   const totalBase64Images = categoryBase64Count + productBase64Count + variantBase64Count;
-  console.log(`[3/4] Scan Summary:`);
-  console.log(`  - Category Base64 images : ${categoryBase64Count}`);
-  console.log(`  - Product Base64 images  : ${productBase64Count}`);
-  console.log(`  - Variant Base64 images  : ${variantBase64Count}`);
-  console.log(`  - Total Base64 images    : ${totalBase64Images} (${(totalBase64Bytes / (1024 * 1024)).toFixed(2)} MB in MongoDB)`);
-  console.log(`  - Already HTTPS URLs     : ${alreadyHttpCount}`);
-  if (!isDryRun) {
-    console.log(`  - Migrated & Verified OK : ${verifiedOkCount}/${migratedUrls.length}`);
-    console.log(`  - Failed uploads         : ${failedItems.length}`);
-    console.log(`  - Failed URL checks      : ${verifyFailures.length}`);
+  if (isDryRun) {
+    console.log(`[3/5] DRY-RUN Summary: ${totalBase64Images} Base64 images (${(totalBase64Bytes / (1024 * 1024)).toFixed(2)} MB). 0 DB records modified.`);
+    await mongoose.disconnect();
+    return;
   }
-  console.log(
-    `[4/4] ${isDryRun ? 'DRY-RUN COMPLETE (0 database records modified, 0 uploads performed).' : 'LIVE MIGRATION COMPLETE.'}`
+
+  // ABORT BEFORE ANY DB WRITE IF ANY UPLOAD FAILED
+  if (failedUploads.length > 0) {
+    console.error(`[ABORT] ${failedUploads.length} upload(s) failed. ZERO MongoDB records were modified!`);
+    await mongoose.disconnect();
+    process.exit(1);
+  }
+
+  // PHASE 3: Verify ALL uploaded Cloudinary URLs return HTTP 200 + valid image/* BEFORE ANY DB WRITE
+  console.log(`[3/5] Verifying all ${uploadedUrls.length} uploaded Cloudinary URLs (HTTP 200 + image/*) BEFORE touching MongoDB...`);
+  let verifiedOkCount = 0;
+  const verifyFailures: Array<{ scope: string; name: string; url: string; status: string; contentType: string }> = [];
+
+  for (const item of uploadedUrls) {
+    const check = await verifyImageUrl(item.url);
+    if (check.ok) {
+      verifiedOkCount++;
+    } else {
+      verifyFailures.push({ ...item, status: check.status, contentType: check.contentType });
+    }
+  }
+
+  if (verifyFailures.length > 0 || verifiedOkCount !== uploadedUrls.length) {
+    console.error(
+      `[ABORT] URL verification failed (${verifyFailures.length} failed, ${verifiedOkCount}/${uploadedUrls.length} OK). ZERO MongoDB records were modified!`
+    );
+    await mongoose.disconnect();
+    process.exit(1);
+  }
+  console.log(`  All ${verifiedOkCount}/${uploadedUrls.length} Cloudinary URLs verified HTTP 200 + image/*!`);
+
+  // PHASE 4: Commit MongoDB updates ONLY after 100% uploads & 100% URL checks succeeded
+  console.log(`[4/5] Applying verified URL updates to MongoDB (${pendingCategoryUpdates.length} categories, ${pendingProductUpdates.length} products)...`);
+  const appliedCategoryIds: any[] = [];
+  const appliedProductIds: any[] = [];
+  try {
+    for (const c of pendingCategoryUpdates) {
+      await Category.updateOne({ _id: c._id }, { $set: { image: c.newImage } });
+      appliedCategoryIds.push(c._id);
+    }
+    for (const p of pendingProductUpdates) {
+      await Product.updateOne({ _id: p._id }, { $set: { images: p.images, variants: p.variants } });
+      appliedProductIds.push(p._id);
+    }
+  } catch (dbErr: any) {
+    console.error(`[DB WRITE ERROR] Rolling back ${appliedCategoryIds.length} categories & ${appliedProductIds.length} products from backup...`, dbErr.message);
+    for (const cId of appliedCategoryIds) {
+      const orig = allCategories.find((x) => x._id.toString() === cId.toString());
+      if (orig) await Category.updateOne({ _id: cId }, { $set: { image: orig.image } });
+    }
+    for (const pId of appliedProductIds) {
+      const orig = allProducts.find((x) => x._id.toString() === pId.toString());
+      if (orig) await Product.updateOne({ _id: pId }, { $set: { images: orig.images, variants: orig.variants } });
+    }
+    await mongoose.disconnect();
+    process.exit(1);
+  }
+
+  // PHASE 5: Save migration report
+  const reportPath = path.join(backupDir, `cloudinary-migration-report-${stamp}.json`);
+  fs.writeFileSync(
+    reportPath,
+    JSON.stringify(
+      {
+        createdAt: new Date().toISOString(),
+        backupPath,
+        backupSizeMB: Number((backupBytes / (1024 * 1024)).toFixed(2)),
+        rollbackAvailable: true,
+        categoriesUpdated: pendingCategoryUpdates.length,
+        productsUpdated: pendingProductUpdates.length,
+        totalBase64Migrated: uploadedUrls.length,
+        verifiedHttp200ImageCount: verifiedOkCount,
+        failedUploads,
+        verifyFailures,
+        migratedAssets: uploadedUrls,
+      },
+      null,
+      2
+    ),
+    'utf8'
   );
+
+  console.log(`[5/5] LIVE MIGRATION COMPLETE!`);
+  console.log(`  - Backup preserved   : ${backupPath}`);
+  console.log(`  - Migration report   : ${reportPath}`);
+  console.log(`  - Categories updated : ${pendingCategoryUpdates.length}`);
+  console.log(`  - Products updated   : ${pendingProductUpdates.length}`);
+  console.log(`  - Images migrated    : ${uploadedUrls.length} (HTTP 200 image/* verified: ${verifiedOkCount}/${uploadedUrls.length})`);
+  console.log(`  - Failed uploads     : ${failedUploads.length}`);
 
   await mongoose.disconnect();
 }
