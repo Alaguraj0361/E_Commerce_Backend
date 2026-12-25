@@ -52,7 +52,7 @@ app.use(
 const allowedOrigins = [
   ENV.FRONTEND_URL?.replace(/\/$/, ''),
   ENV.ADMIN_URL?.replace(/\/$/, ''),
-  'https://nalmarafashion.vercel.app',
+  'https://admin.nalmarafashion.com',
   'https://nalmarafashion.com',
   'https://www.nalmarafashion.com',
   'http://localhost:3000',

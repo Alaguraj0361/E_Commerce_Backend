@@ -8,7 +8,7 @@ import { Product } from '../src/models/Product.js';
 
 dotenv.config();
 
-const API_BASE = process.env.API_BASE_URL || 'https://e-commerce-backend-4c4d.onrender.com/api';
+const API_BASE = process.env.API_BASE_URL || 'https://api.nalmarafashion.com/api';
 const MONGODB_URI = process.env.MONGODB_URI || '';
 
 interface WorkflowStep {

@@ -17,7 +17,7 @@ import {
 
 dotenv.config();
 
-const API_BASE = 'https://e-commerce-backend-4c4d.onrender.com/api';
+const API_BASE = 'https://api.nalmarafashion.com/api';
 
 interface AuditItem {
   category: string;

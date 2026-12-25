@@ -5,7 +5,7 @@ const BRAND_NAME = 'NALMARA FASHION';
 const STORE_ADDRESS = 'Q4R8+3FC, 3rd Mile, Near Bus Stop, Thoothukudi, Tamil Nadu, 628008';
 const STORE_PHONE = '+91 78712 07631';
 const STORE_EMAIL = 'nalmarafashion@gmail.com';
-const SITE_URL = ENV.FRONTEND_URL || 'https://nalmarafashion.vercel.app';
+const SITE_URL = ENV.FRONTEND_URL || 'https://nalmarafashion.com';
 
 // Reusable Royal Email Header & Footer Shell
 function getEmailShell(title: string, bodyContent: string): string {

@@ -45,9 +45,9 @@ async function resetAdmin() {
   await mongoose.disconnect();
 
   // Test against Render live backend
-  console.log('[4/4] Testing login against Render backend API (https://e-commerce-backend-4c4d.onrender.com/api/auth/login)...');
+  console.log('[4/4] Testing login against Render backend API (https://api.nalmarafashion.com/api/auth/login)...');
   try {
-    const res = await axios.post('https://e-commerce-backend-4c4d.onrender.com/api/auth/login', {
+    const res = await axios.post('https://api.nalmarafashion.com/api/auth/login', {
       email: 'admin@ecommerce.com',
       password: 'admin',
     });
