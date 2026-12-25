@@ -17,6 +17,7 @@ export interface IUser extends Document {
   avatar?: string;
   resetPasswordToken?: string;
   resetPasswordExpires?: Date;
+  passwordChangedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
   comparePassword(candidatePassword: string): Promise<boolean>;
@@ -79,6 +80,9 @@ const UserSchema = new Schema<IUser>(
     resetPasswordExpires: {
       type: Date,
       select: false,
+    },
+    passwordChangedAt: {
+      type: Date,
     },
   },
   {

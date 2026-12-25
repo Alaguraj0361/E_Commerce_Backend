@@ -5,6 +5,18 @@ import { StitchingOrder } from '../models/StitchingOrder.js';
 import { sendSuccess, sendError } from '../utils/apiResponse.js';
 import { sendEmail } from '../config/mail.js';
 import { ENV } from '../config/env.js';
+import { escapeRegex } from '../middleware/sanitize.js';
+
+const escapeHtml = (val: unknown): string =>
+  String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const sanitizeHeader = (val: unknown): string =>
+  String(val ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, 140);
 
 const getMaxNumericSuffix = (codes: Array<string | undefined>, prefix: string, base: number): number => {
   let maxSeq = base;
@@ -109,7 +121,26 @@ export const updateStitchingCategory = async (
 ): Promise<void> => {
   try {
     const { id } = req.params;
-    const updated = await StitchingCategory.findByIdAndUpdate(id, req.body, { new: true });
+    const allowedFields = [
+      'name',
+      'slug',
+      'description',
+      'image',
+      'basePrice',
+      'estimatedDays',
+      'measurementFields',
+      'isActive',
+      'displayOrder',
+    ] as const;
+    const sanitized: Record<string, any> = {};
+    for (const f of allowedFields) {
+      if (req.body[f] !== undefined) sanitized[f] = req.body[f];
+    }
+    const updated = await StitchingCategory.findByIdAndUpdate(
+      id,
+      { $set: sanitized },
+      { new: true, runValidators: true }
+    );
     if (!updated) {
       sendError(res, 'Category not found', 404);
       return;
@@ -157,7 +188,7 @@ export const getStitchingMeasurements = async (
       query.date = date;
     }
     if (search) {
-      const q = String(search).trim();
+      const q = escapeRegex(String(search).trim());
       query.$or = [
         { customerName: { $regex: q, $options: 'i' } },
         { customerPhone: { $regex: q, $options: 'i' } },
@@ -285,7 +316,7 @@ export const getStitchingOrders = async (
       query.priority = priority;
     }
     if (search) {
-      const q = String(search).trim();
+      const q = escapeRegex(String(search).trim());
       query.$and = [
         unbilledFilter,
         {
@@ -609,9 +640,15 @@ export const bookStitchingService = async (
     estDate.setDate(estDate.getDate() + 7);
     const estimatedDispatchDate = estDate.toISOString().split('T')[0];
 
-    // 4. Create Stitching Dispatch Order
+    // 4. Create Stitching Dispatch Order — derive stitchingCharge server-side from StitchingCategory
     const stitchingOrderNumber = await generateNextStitchingOrderNumber();
-    const charge = Number(stitchingCharge) || 0;
+    const matchedCategory = categorySlug
+      ? await StitchingCategory.findOne({ slug: String(categorySlug).trim() }).select('basePrice name').lean()
+      : null;
+    const charge = matchedCategory && typeof (matchedCategory as any).basePrice === 'number'
+      ? Math.max(0, Number((matchedCategory as any).basePrice))
+      : Math.max(0, Number(stitchingCharge) || 0);
+    const resolvedCategoryName = (matchedCategory as any)?.name || categoryName || categorySlug;
 
     const newOrder = await StitchingOrder.create({
       stitchingOrderNumber,
@@ -620,7 +657,7 @@ export const bookStitchingService = async (
       customerPhone,
       customerAddress: customerAddress || customerCity || 'Thoothukudi',
       categorySlug,
-      categoryName: categoryName || categorySlug,
+      categoryName: resolvedCategoryName,
       measurementId: newMeasurement._id,
       measurementCode,
       measurementSummary:
@@ -642,23 +679,23 @@ export const bookStitchingService = async (
       notes: notes || '',
     });
 
-    // 5. Send notification email to admin
+    // 5. Send notification email to admin (with HTML & header escaping)
     try {
       await sendEmail({
         to: ENV.ADMIN_EMAIL || 'nalmarafashion@gmail.com',
-        subject: `[New Stitching Order ${stitchingOrderNumber}] ${customerName} - ${categoryName || categorySlug}`,
+        subject: `[New Stitching Order ${sanitizeHeader(stitchingOrderNumber)}] ${sanitizeHeader(customerName)} - ${sanitizeHeader(resolvedCategoryName)}`,
         html: `
           <div style="font-family: serif; color: #1a1a1a; max-width: 600px; border: 1px solid #D4AF37; padding: 24px; border-radius: 12px; background: #FAF8F5;">
             <h2 style="color: #760159; border-bottom: 2px solid #D4AF37; padding-bottom: 8px;">New Bespoke Stitching Order Received</h2>
-            <p><strong>Order Number:</strong> <span style="color: #760159; font-weight: bold;">${stitchingOrderNumber}</span></p>
-            <p><strong>Measurement Code:</strong> ${measurementCode}</p>
-            <p><strong>Customer Name:</strong> ${customerName}</p>
-            <p><strong>Phone:</strong> ${customerPhone}</p>
-            <p><strong>City / Address:</strong> ${customerAddress || customerCity || 'Thoothukudi'}</p>
-            <p><strong>Service / Category:</strong> ${categoryName || categorySlug}</p>
-            <p><strong>Specifications:</strong> ${additionalParts || 'Standard'}</p>
-            <p><strong>Estimated Dispatch:</strong> ${estimatedDispatchDate}</p>
-            <p><strong>Stitching Charge:</strong> ₹${charge}</p>
+            <p><strong>Order Number:</strong> <span style="color: #760159; font-weight: bold;">${escapeHtml(stitchingOrderNumber)}</span></p>
+            <p><strong>Measurement Code:</strong> ${escapeHtml(measurementCode)}</p>
+            <p><strong>Customer Name:</strong> ${escapeHtml(customerName)}</p>
+            <p><strong>Phone:</strong> ${escapeHtml(customerPhone)}</p>
+            <p><strong>City / Address:</strong> ${escapeHtml(customerAddress || customerCity || 'Thoothukudi')}</p>
+            <p><strong>Service / Category:</strong> ${escapeHtml(resolvedCategoryName)}</p>
+            <p><strong>Specifications:</strong> ${escapeHtml(additionalParts || 'Standard')}</p>
+            <p><strong>Estimated Dispatch:</strong> ${escapeHtml(estimatedDispatchDate)}</p>
+            <p><strong>Stitching Charge:</strong> ₹${escapeHtml(charge)}</p>
             <p style="margin-top: 20px; font-size: 11px; color: #777;">Access live order details in Nalmara Fashion Admin Panel &gt; Stitching &amp; Dispatch</p>
           </div>
         `,

@@ -45,7 +45,7 @@ export const validateCoupon = async (
     if (coupon.minimumOrderAmount && orderTotal < coupon.minimumOrderAmount) {
       sendError(
         res,
-        `Minimum order amount of $${coupon.minimumOrderAmount.toFixed(2)} required for this coupon`,
+        `Minimum order amount of ₹${coupon.minimumOrderAmount.toFixed(2)} required for this coupon`,
         400
       );
       return;
@@ -117,10 +117,21 @@ export const createCoupon = async (
       return;
     }
 
-    const coupon = await Coupon.create({
-      ...req.body,
+    const allowedCreate: Record<string, any> = {
       code,
-    });
+      description: req.body.description,
+      discountType: req.body.discountType,
+      discountValue: req.body.discountValue,
+      minimumOrderAmount: req.body.minimumOrderAmount,
+      maximumDiscount: req.body.maximumDiscount,
+      startDate: req.body.startDate,
+      expiryDate: req.body.expiryDate,
+      usageLimit: req.body.usageLimit,
+      perUserLimit: req.body.perUserLimit,
+      isActive: req.body.isActive,
+    };
+
+    const coupon = await Coupon.create(allowedCreate);
 
     sendSuccess(res, 'Coupon created successfully', coupon, 201);
   } catch (error) {
@@ -135,11 +146,31 @@ export const updateCoupon = async (
 ): Promise<void> => {
   try {
     const { id } = req.params;
-    if (req.body.code) {
-      req.body.code = req.body.code.trim().toUpperCase();
+    const allowedFields = [
+      'code',
+      'description',
+      'discountType',
+      'discountValue',
+      'minimumOrderAmount',
+      'maximumDiscount',
+      'startDate',
+      'expiryDate',
+      'usageLimit',
+      'perUserLimit',
+      'isActive',
+    ] as const;
+
+    const sanitizedUpdate: Record<string, any> = {};
+    for (const field of allowedFields) {
+      if (req.body[field] !== undefined) {
+        sanitizedUpdate[field] =
+          field === 'code' && typeof req.body[field] === 'string'
+            ? req.body[field].trim().toUpperCase()
+            : req.body[field];
+      }
     }
 
-    const coupon = await Coupon.findByIdAndUpdate(id, req.body, {
+    const coupon = await Coupon.findByIdAndUpdate(id, { $set: sanitizedUpdate }, {
       new: true,
       runValidators: true,
     });

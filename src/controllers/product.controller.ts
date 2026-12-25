@@ -137,12 +137,18 @@ export const getProducts = async (
         break;
     }
 
-    const pageNum = Math.max(1, parseInt(page as string, 10));
-    const limitNum = Math.max(1, parseInt(limit as string, 10));
+    const pageNum = Math.max(1, parseInt(page as string, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit as string, 10) || 12));
     const skip = (pageNum - 1) * limitNum;
 
+    const authUser = (req as any).user;
+    const isStaff = Boolean(authUser && ['admin', 'manager', 'cashier', 'tailor'].includes(authUser.role));
+    const listProjection: Record<string, any> = isStaff
+      ? {}
+      : { costPrice: 0, images: { $slice: 1 } };
+
     const [products, total] = await Promise.all([
-      Product.find(query)
+      Product.find(query, listProjection)
         .populate('category', 'name slug')
         .populate('brand', 'name slug logo')
         .sort(sortObj)
@@ -174,6 +180,7 @@ export const getProductBySlug = async (
     const isObjectId = typeof slug === 'string' && mongoose.Types.ObjectId.isValid(slug) && slug.length === 24;
     const query: any = isObjectId ? { $or: [{ slug }, { _id: slug }], isActive: true } : { slug, isActive: true };
     const product = await Product.findOne(query)
+      .select('-costPrice')
       .populate('category', 'name slug description')
       .populate('brand', 'name slug logo description');
 
@@ -195,9 +202,15 @@ export const getProductById = async (
 ): Promise<void> => {
   try {
     const { id } = req.params;
-    const product = await Product.findById(id)
+    const authUser = (req as any).user;
+    const isStaff = Boolean(authUser && ['admin', 'manager', 'cashier', 'tailor'].includes(authUser.role));
+    const productQuery = Product.findById(id)
       .populate('category', 'name slug')
       .populate('brand', 'name slug');
+    if (!isStaff) {
+      productQuery.select('-costPrice');
+    }
+    const product = await productQuery;
 
     if (!product) {
       sendError(res, 'Product not found', 404);
@@ -224,11 +237,14 @@ export const getRelatedProducts = async (
       return;
     }
 
-    const related = await Product.find({
-      category: currentProduct.category,
-      _id: { $ne: currentProduct._id },
-      isActive: true,
-    })
+    const related = await Product.find(
+      {
+        category: currentProduct.category,
+        _id: { $ne: currentProduct._id },
+        isActive: true,
+      },
+      { costPrice: 0, images: { $slice: 1 } }
+    )
       .populate('category', 'name slug')
       .limit(6);
 
@@ -244,11 +260,12 @@ export const getHomeCollections = async (
   next: NextFunction
 ): Promise<void> => {
   try {
+    const homeProjection = { costPrice: 0, images: { $slice: 1 } };
     const [featured, trending, newArrivals, bestSellers] = await Promise.all([
-      Product.find({ featured: true, isActive: true }).populate('category', 'name slug').limit(8),
-      Product.find({ rating: { $gte: 4 }, isActive: true }).populate('category', 'name slug').limit(8),
-      Product.find({ newArrival: true, isActive: true }).populate('category', 'name slug').sort({ createdAt: -1 }).limit(8),
-      Product.find({ bestSeller: true, isActive: true }).populate('category', 'name slug').limit(8),
+      Product.find({ featured: true, isActive: true }, homeProjection).populate('category', 'name slug').limit(8),
+      Product.find({ rating: { $gte: 4 }, isActive: true }, homeProjection).populate('category', 'name slug').limit(8),
+      Product.find({ newArrival: true, isActive: true }, homeProjection).populate('category', 'name slug').sort({ createdAt: -1 }).limit(8),
+      Product.find({ bestSeller: true, isActive: true }, homeProjection).populate('category', 'name slug').limit(8),
     ]);
 
     sendSuccess(res, 'Home collections retrieved', {

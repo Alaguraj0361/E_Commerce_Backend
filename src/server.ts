@@ -62,7 +62,7 @@ const allowedOrigins = [
 ].filter(Boolean) as string[];
 
 const ALLOWED_PREVIEW_ORIGIN_RE =
-  /^https:\/\/(nalmara|nalmarafashion|e-commerce)[a-z0-9-]*\.(vercel\.app|onrender\.com)$/i;
+  /^https:\/\/(nalmara|nalmarafashion)[a-z0-9-]*\.vercel\.app$/i;
 
 app.use(
   cors({
@@ -71,7 +71,7 @@ app.use(
       const cleanOrigin = origin.replace(/\/$/, '');
       if (
         allowedOrigins.includes(cleanOrigin) ||
-        ALLOWED_PREVIEW_ORIGIN_RE.test(cleanOrigin)
+        (ENV.NODE_ENV !== 'production' && ALLOWED_PREVIEW_ORIGIN_RE.test(cleanOrigin))
       ) {
         return callback(null, true);
       }

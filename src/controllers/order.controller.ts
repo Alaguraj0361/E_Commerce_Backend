@@ -46,7 +46,7 @@ export const getOrderById = async (
     if (mongoose.Types.ObjectId.isValid(clean)) {
       query = { $or: [{ _id: clean }, { orderNumber: clean }] };
     } else {
-      query = { orderNumber: { $regex: new RegExp(`^${clean}$`, 'i') } };
+      query = { orderNumber: { $regex: new RegExp(`^${escapeRegex(clean, 60)}$`, 'i') } };
     }
 
     const order = await Order.findOne(query).populate('items.product', 'name slug images price');
@@ -56,15 +56,13 @@ export const getOrderById = async (
       return;
     }
 
-    // Verify ownership or admin
-    if (
-      req.user &&
-      req.user.role !== 'admin' &&
-      order.user &&
-      order.user.toString() !== req.user._id.toString()
-    ) {
-      sendError(res, 'Unauthorized to view this order', 403);
-      return;
+    // Verify ownership or admin/manager — strictly deny guest orders to non-admin customers (prevents IDOR)
+    const isStaff = req.user && ['admin', 'manager', 'cashier'].includes(req.user.role);
+    if (!isStaff) {
+      if (!req.user || !order.user || order.user.toString() !== req.user._id.toString()) {
+        sendError(res, 'Unauthorized to view this order', 403);
+        return;
+      }
     }
 
     sendSuccess(res, 'Order retrieved successfully', order);
@@ -110,11 +108,21 @@ export const trackOrderPublic = async (
     const safeOrder = order.toObject();
     if (safeOrder.shippingAddress) {
       safeOrder.shippingAddress = {
-        ...safeOrder.shippingAddress,
+        fullName: safeOrder.shippingAddress.fullName
+          ? `${safeOrder.shippingAddress.fullName.slice(0, 2)}***`
+          : '',
         phone: maskPhone(safeOrder.shippingAddress.phone),
         ...(safeOrder.shippingAddress.email ? { email: maskEmail(safeOrder.shippingAddress.email) } : {}),
+        addressLine1: '*** (Hidden for privacy)',
+        addressLine2: '',
+        city: safeOrder.shippingAddress.city,
+        state: safeOrder.shippingAddress.state,
+        postalCode: safeOrder.shippingAddress.postalCode,
+        country: safeOrder.shippingAddress.country,
       };
     }
+    delete safeOrder.billingAddress;
+    delete safeOrder.guestSessionId;
     if (safeOrder.guestEmail) {
       safeOrder.guestEmail = maskEmail(safeOrder.guestEmail);
     }
@@ -144,8 +152,8 @@ export const getAllOrders = async (
       ];
     }
 
-    const pageNum = Math.max(1, parseInt(page as string, 10));
-    const limitNum = Math.max(1, parseInt(limit as string, 10));
+    const pageNum = Math.max(1, parseInt(page as string, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit as string, 10) || 15));
     const skip = (pageNum - 1) * limitNum;
 
     const [orders, total] = await Promise.all([

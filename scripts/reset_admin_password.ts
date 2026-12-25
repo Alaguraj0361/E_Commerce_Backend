@@ -13,16 +13,21 @@ async function resetAdmin() {
   const db = mongoose.connection.db!;
   console.log('[1/4] Connected successfully.');
 
-  const newPassword = 'admin';
+  const adminEmail = process.env.RESET_ADMIN_EMAIL;
+  const newPassword = process.env.RESET_ADMIN_PASSWORD;
+  if (!adminEmail || !newPassword || newPassword.length < 8) {
+    throw new Error('Set RESET_ADMIN_EMAIL and RESET_ADMIN_PASSWORD (>= 8 chars) in environment before running.');
+  }
   const salt = await bcrypt.genSalt(12);
   const hashedPassword = await bcrypt.hash(newPassword, salt);
 
-  console.log('[2/4] Updating admin@ecommerce.com password to "admin"...');
+  console.log(`[2/4] Updating password for ${adminEmail}...`);
   const result = await db.collection('users').updateOne(
-    { email: 'admin@ecommerce.com' },
+    { email: adminEmail.toLowerCase() },
     {
       $set: {
         password: hashedPassword,
+        passwordChangedAt: new Date(),
         role: 'admin',
         isEmailVerified: true,
         updatedAt: new Date(),
@@ -38,9 +43,9 @@ async function resetAdmin() {
   });
 
   // Verify directly from DB
-  const admin = await db.collection('users').findOne({ email: 'admin@ecommerce.com' });
+  const admin = await db.collection('users').findOne({ email: adminEmail.toLowerCase() });
   const isMatch = await bcrypt.compare(newPassword, admin?.password || '');
-  console.log('[3/4] Direct DB bcrypt comparison with "admin":', isMatch ? 'PASSED (MATCH)' : 'FAILED');
+  console.log('[3/4] Direct DB bcrypt comparison:', isMatch ? 'PASSED (MATCH)' : 'FAILED');
 
   await mongoose.disconnect();
 
@@ -48,8 +53,8 @@ async function resetAdmin() {
   console.log('[4/4] Testing login against Render backend API (https://api.nalmarafashion.com/api/auth/login)...');
   try {
     const res = await axios.post('https://api.nalmarafashion.com/api/auth/login', {
-      email: 'admin@ecommerce.com',
-      password: 'admin',
+      email: adminEmail,
+      password: newPassword,
     });
     console.log('[4/4] Render login response status:', res.status);
     console.log('[4/4] Render login success:', res.data?.success);

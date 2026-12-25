@@ -4,6 +4,7 @@ import { User } from '../models/User.js';
 import {
   generateAccessToken,
   generateRefreshToken,
+  verifyRefreshToken,
   setAuthCookies,
   clearAuthCookies,
 } from '../utils/jwt.js';
@@ -228,6 +229,7 @@ export const resetPassword = async (
     }
 
     user.password = password;
+    user.passwordChangedAt = new Date();
     user.resetPasswordToken = undefined;
     user.resetPasswordExpires = undefined;
     await user.save();
@@ -264,6 +266,7 @@ export const changePassword = async (
     }
 
     user.password = newPassword;
+    user.passwordChangedAt = new Date();
     await user.save();
 
     // Send Password Changed confirmation & security alert email
@@ -274,5 +277,52 @@ export const changePassword = async (
     sendSuccess(res, 'Password changed successfully');
   } catch (error) {
     next(error);
+  }
+};
+
+export const refreshSession = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const incomingRefresh = req.cookies?.refreshToken;
+    if (!incomingRefresh) {
+      sendError(res, 'Refresh token required', 401);
+      return;
+    }
+
+    const payload = verifyRefreshToken(incomingRefresh);
+    const user = await User.findById(payload.userId);
+    if (!user || user.isActive === false) {
+      clearAuthCookies(res);
+      sendError(res, 'Invalid refresh session', 401);
+      return;
+    }
+
+    if (user.passwordChangedAt && typeof (payload as any).iat === 'number') {
+      const changedAtSec = Math.floor(user.passwordChangedAt.getTime() / 1000);
+      if ((payload as any).iat < changedAtSec) {
+        clearAuthCookies(res);
+        sendError(res, 'Session invalidated after password change. Please log in again.', 401);
+        return;
+      }
+    }
+
+    const tokenPayload = {
+      userId: user._id.toString(),
+      role: user.role,
+      email: user.email,
+    };
+    const newAccessToken = generateAccessToken(tokenPayload);
+    const newRefreshToken = generateRefreshToken(tokenPayload);
+    setAuthCookies(res, newAccessToken, newRefreshToken);
+
+    sendSuccess(res, 'Session refreshed successfully', {
+      token: newAccessToken,
+    });
+  } catch {
+    clearAuthCookies(res);
+    sendError(res, 'Invalid or expired refresh token', 401);
   }
 };

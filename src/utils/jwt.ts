@@ -31,40 +31,31 @@ export const verifyRefreshToken = (token: string): TokenPayload => {
   return jwt.verify(token, ENV.JWT_REFRESH_SECRET) as TokenPayload;
 };
 
-export const setAuthCookies = (res: Response, accessToken: string, refreshToken?: string): void => {
+function getCookieOptions(maxAge?: number) {
   const isProduction = ENV.NODE_ENV === 'production';
+  const isCustomDomain =
+    isProduction &&
+    (ENV.FRONTEND_URL.includes('nalmarafashion.com') || ENV.ADMIN_URL.includes('nalmarafashion.com'));
 
-  res.cookie('token', accessToken, {
+  return {
     httpOnly: true,
     secure: isProduction,
-    sameSite: isProduction ? 'none' : 'lax',
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+    sameSite: (isCustomDomain ? 'lax' : isProduction ? 'none' : 'lax') as 'lax' | 'none',
+    ...(isCustomDomain ? { domain: '.nalmarafashion.com' } : {}),
+    ...(typeof maxAge === 'number' ? { maxAge } : {}),
     path: '/',
-  });
+  };
+}
+
+export const setAuthCookies = (res: Response, accessToken: string, refreshToken?: string): void => {
+  res.cookie('token', accessToken, getCookieOptions(7 * 24 * 60 * 60 * 1000));
 
   if (refreshToken) {
-    res.cookie('refreshToken', refreshToken, {
-      httpOnly: true,
-      secure: isProduction,
-      sameSite: isProduction ? 'none' : 'lax',
-      maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
-      path: '/',
-    });
+    res.cookie('refreshToken', refreshToken, getCookieOptions(30 * 24 * 60 * 60 * 1000));
   }
 };
 
 export const clearAuthCookies = (res: Response): void => {
-  const isProduction = ENV.NODE_ENV === 'production';
-  res.clearCookie('token', {
-    httpOnly: true,
-    secure: isProduction,
-    sameSite: isProduction ? 'none' : 'lax',
-    path: '/',
-  });
-  res.clearCookie('refreshToken', {
-    httpOnly: true,
-    secure: isProduction,
-    sameSite: isProduction ? 'none' : 'lax',
-    path: '/',
-  });
+  res.clearCookie('token', getCookieOptions());
+  res.clearCookie('refreshToken', getCookieOptions());
 };

@@ -28,14 +28,19 @@ const seedData = async () => {
       Cart.deleteMany({}),
     ]);
 
+    const seedPassword = process.env.SEED_ADMIN_PASSWORD;
+    if (!seedPassword || seedPassword.length < 8) {
+      throw new Error('Set SEED_ADMIN_PASSWORD (>= 8 chars) in environment before running seed script.');
+    }
+
     // 1. Create Demo Users
-    console.log('[Seed] Creating demo users...');
+    console.log('[Seed] Creating admin user...');
     const admin = await User.create({
       firstName: 'Alaguraj',
       lastName: 'Admin',
-      email: 'nalmarafashion@gmail.com',
+      email: process.env.SEED_ADMIN_EMAIL || 'nalmarafashion@gmail.com',
       phone: '+91 78712 07631',
-      password: 'Nalmara@0212',
+      password: seedPassword,
       role: 'admin',
       isEmailVerified: true,
       avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',

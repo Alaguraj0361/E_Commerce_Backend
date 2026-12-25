@@ -36,14 +36,19 @@ export const ENV = {
   
   FRONTEND_URL: process.env.FRONTEND_URL || 'http://localhost:3000',
   ADMIN_URL: process.env.ADMIN_URL || '',
+  BACKEND_PUBLIC_URL: process.env.BACKEND_PUBLIC_URL || '',
+
+  CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME || '',
+  CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY || '',
+  CLOUDINARY_API_SECRET: process.env.CLOUDINARY_API_SECRET || '',
 };
 
 export function validateSecurityEnv(): void {
+  const isProd = ENV.NODE_ENV === 'production';
+
   if (!ENV.MONGODB_URI) {
     const msg = '[Security Error] MONGODB_URI environment variable is missing.';
-    if (ENV.NODE_ENV === 'production') {
-      throw new Error(msg);
-    }
+    if (isProd) throw new Error(msg);
     console.warn(msg);
   }
 
@@ -52,11 +57,38 @@ export function validateSecurityEnv(): void {
     'super_secret_refresh_jwt_key_ecommerce_2026_default',
   ];
   if (
+    !ENV.JWT_SECRET ||
+    !ENV.JWT_REFRESH_SECRET ||
+    ENV.JWT_SECRET.length < 16 ||
+    ENV.JWT_REFRESH_SECRET.length < 16 ||
     weakDefaults.includes(ENV.JWT_SECRET) ||
     weakDefaults.includes(ENV.JWT_REFRESH_SECRET)
   ) {
-    console.warn(
-      '[Security Warning] Placeholder JWT secrets detected. Set strong random JWT_SECRET and JWT_REFRESH_SECRET in environment variables.'
-    );
+    const msg =
+      '[Security Error] Weak or placeholder JWT_SECRET / JWT_REFRESH_SECRET detected. Set strong random secrets (>=16 chars) in environment variables.';
+    if (isProd) throw new Error(msg);
+    console.warn(msg);
+  }
+
+  if (
+    !ENV.RAZORPAY_WEBHOOK_SECRET ||
+    ENV.RAZORPAY_WEBHOOK_SECRET.includes('placeholder')
+  ) {
+    const msg =
+      '[Security Error] RAZORPAY_WEBHOOK_SECRET is missing or placeholder. Production requires a valid Razorpay webhook secret.';
+    if (isProd) throw new Error(msg);
+    console.warn(msg);
+  }
+
+  if (
+    !ENV.RAZORPAY_KEY_ID ||
+    !ENV.RAZORPAY_KEY_SECRET ||
+    ENV.RAZORPAY_KEY_ID.includes('placeholder') ||
+    ENV.RAZORPAY_KEY_SECRET.includes('placeholder')
+  ) {
+    const msg =
+      '[Security Error] RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are missing or placeholder in production.';
+    if (isProd) throw new Error(msg);
+    console.warn(msg);
   }
 }

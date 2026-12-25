@@ -43,6 +43,15 @@ export const authenticate = async (
       return;
     }
 
+    // Invalidate tokens issued before the most recent password change/reset
+    if (user.passwordChangedAt && typeof (payload as any).iat === 'number') {
+      const changedAtSec = Math.floor(user.passwordChangedAt.getTime() / 1000);
+      if ((payload as any).iat < changedAtSec) {
+        sendError(res, 'Session invalidated after password change. Please log in again.', 401);
+        return;
+      }
+    }
+
     req.user = user;
     req.tokenPayload = payload;
     next();
