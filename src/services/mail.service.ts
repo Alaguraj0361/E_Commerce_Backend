@@ -9,7 +9,6 @@ const STORE_STITCHING_PHONE = '+91 63831 63609';
 const STORE_EMAIL = 'nalmarafashion@gmail.com';
 const rawSiteUrl = (ENV.FRONTEND_URL || 'https://www.nalmarafashion.com').replace(/\/$/, '');
 const SITE_URL = rawSiteUrl === 'https://nalmarafashion.com' ? 'https://www.nalmarafashion.com' : rawSiteUrl;
-const ADMIN_SITE_URL = (ENV.ADMIN_URL || 'https://admin.nalmarafashion.com').replace(/\/$/, '');
 
 // Reusable Pretty Royal Purple & Champagne Gold Boutique Email Shell
 export function getEmailShell(title: string, bodyContent: string): string {
@@ -569,8 +568,6 @@ export async function sendAdminOrderPlacedNotification(order: any): Promise<void
     ? `${shippingAddr.fullName}, ${shippingAddr.addressLine1}${shippingAddr.addressLine2 ? ', ' + shippingAddr.addressLine2 : ''}, ${shippingAddr.city}, ${shippingAddr.state} - ${shippingAddr.postalCode}. Phone: ${shippingAddr.phone}`
     : 'Provided at checkout';
 
-  const adminOrdersUrl = `${ADMIN_SITE_URL}/orders`;
-
   const html = getEmailShell(
     `🚨 NEW ORDER RECEIVED: #${order.orderNumber}`,
     `
@@ -613,12 +610,6 @@ export async function sendAdminOrderPlacedNotification(order: any): Promise<void
           ${itemsHtml}
         </tbody>
       </table>
-
-      <div style="text-align: center; margin: 24px 0 10px 0;">
-        <a href="${adminOrdersUrl}" style="display: inline-block; background: linear-gradient(135deg, #760159 0%, #940270 100%); color: #FFE59E; text-decoration: none; font-size: 13px; font-weight: bold; letter-spacing: 0.1em; text-transform: uppercase; padding: 12px 30px; border-radius: 50px; border: 1px solid #D4AF37;">
-          Open Admin Orders Command Center →
-        </a>
-      </div>
     `
   );
 
@@ -996,12 +987,6 @@ export async function sendStitchingBookingEmails(params: {
           </td>
         </tr>
       </table>
-
-      <div style="text-align: center; margin-top: 20px;">
-        <a href="${ADMIN_SITE_URL}/stitching-orders" style="display: inline-block; background: linear-gradient(135deg, #4C1D95 0%, #7E22CE 100%); color: #FFF3D1; text-decoration: none; font-size: 12.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; padding: 12px 28px; border-radius: 999px; border: 1px solid #DFB24D;">
-          Open Stitching Orders in Admin →
-        </a>
-      </div>
     `
   );
 
