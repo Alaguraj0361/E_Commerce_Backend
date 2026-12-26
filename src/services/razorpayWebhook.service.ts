@@ -5,7 +5,7 @@ import { Cart } from '../models/Cart.js';
 import { Coupon } from '../models/Coupon.js';
 import { ProcessedWebhookEvent } from '../models/ProcessedWebhookEvent.js';
 import { decrementInventoryAtomic } from '../utils/inventory.js';
-import { sendOrderPlacedEmail } from './mail.service.js';
+import { sendOrderPlacedEmail, sendAdminOrderPlacedNotification } from './mail.service.js';
 
 export class WebhookSignatureError extends Error {
   constructor(message = 'Invalid webhook signature') {
@@ -229,9 +229,12 @@ async function fulfillOrderOnce(
     }
   }
 
-  // 4. Send Order Placed confirmation email
+  // 4. Send Order Placed confirmation email to Customer AND alert Admin
   sendOrderPlacedEmail(updatedOrder).catch((mailErr: any) => {
     console.error(`[Razorpay Webhook Error] Failed to send order email for ${updatedOrder.orderNumber}:`, mailErr.message);
+  });
+  sendAdminOrderPlacedNotification(updatedOrder).catch((mailErr: any) => {
+    console.error(`[Razorpay Webhook Error] Failed to send admin order email for ${updatedOrder.orderNumber}:`, mailErr.message);
   });
 
   console.log(`[Razorpay Webhook] Successfully fulfilled order ${updatedOrder.orderNumber} via ${sourceEvent}`);

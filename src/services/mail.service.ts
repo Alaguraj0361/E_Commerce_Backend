@@ -1,43 +1,50 @@
 import { sendEmail } from '../config/mail.js';
 import { ENV } from '../config/env.js';
+import { escapeHtml, sanitizeHeader } from '../middleware/sanitize.js';
 
 const BRAND_NAME = 'NALMARA FASHION';
 const STORE_ADDRESS = 'Q4R8+3FC, 3rd Mile, Near Bus Stop, Thoothukudi, Tamil Nadu, 628008';
 const STORE_PHONE = '+91 78712 07631';
+const STORE_STITCHING_PHONE = '+91 63831 63609';
 const STORE_EMAIL = 'nalmarafashion@gmail.com';
-const SITE_URL = ENV.FRONTEND_URL || 'https://nalmarafashion.com';
+const rawSiteUrl = (ENV.FRONTEND_URL || 'https://www.nalmarafashion.com').replace(/\/$/, '');
+const SITE_URL = rawSiteUrl === 'https://nalmarafashion.com' ? 'https://www.nalmarafashion.com' : rawSiteUrl;
+const ADMIN_SITE_URL = (ENV.ADMIN_URL || 'https://admin.nalmarafashion.com').replace(/\/$/, '');
 
-// Reusable Royal Email Header & Footer Shell
-function getEmailShell(title: string, bodyContent: string): string {
+// Reusable Pretty Royal Purple & Champagne Gold Boutique Email Shell
+export function getEmailShell(title: string, bodyContent: string): string {
   return `
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${title}</title>
+  <title>${escapeHtml(title)}</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #FAF7F2; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #23120B; -webkit-font-smoothing: antialiased;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #FAF7F2; padding: 30px 10px;">
+<body style="margin: 0; padding: 0; background-color: #F6EFFC; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #240A3A; -webkit-font-smoothing: antialiased;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #F6EFFC; padding: 28px 12px;">
     <tr>
       <td align="center">
-        <!-- Main Card Container (600px Max) -->
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width: 600px; background-color: #FFFDF9; border: 1.5px solid #D4AF37; border-radius: 18px; overflow: hidden; box-shadow: 0 10px 30px rgba(56, 7, 37, 0.08);">
+        <!-- Main Couture Card Container (600px Max) -->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width: 600px; background-color: #FFFFFF; border: 1.5px solid #DFB24D; border-radius: 20px; overflow: hidden; box-shadow: 0 14px 36px rgba(76, 29, 149, 0.14);">
           
-          <!-- Grand Royal Header -->
+          <!-- Pretty Royal Purple & Gold Header -->
           <tr>
-            <td style="background: linear-gradient(135deg, #54013F 0%, #760159 50%, #3B012C 100%); padding: 32px 24px; text-align: center; border-bottom: 2px solid #D4AF37;">
+            <td style="background: linear-gradient(135deg, #2E0752 0%, #6B21A8 50%, #4A0238 100%); padding: 34px 24px 28px 24px; text-align: center; border-bottom: 2.5px solid #DFB24D;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                 <tr>
                   <td align="center">
-                    <span style="display: inline-block; padding: 4px 16px; border-radius: 20px; background: rgba(0,0,0,0.3); border: 1px solid #FFE59E; color: #FFE59E; font-size: 10px; font-weight: bold; letter-spacing: 0.2em; text-transform: uppercase;">
-                      ✦ THOOTHUKUDI BOUTIQUE ✦
+                    <span style="display: inline-block; padding: 5px 16px; border-radius: 999px; background: rgba(255,255,255,0.12); border: 1px solid #F4D58D; color: #FFF3D1; font-size: 10px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;">
+                      ✦ THOOTHUKUDI ROYAL BOUTIQUE ✦
                     </span>
-                    <h1 style="margin: 12px 0 4px 0; color: #FFFDF9; font-size: 26px; font-family: 'Georgia', serif; font-weight: 900; letter-spacing: 0.12em; text-transform: uppercase;">
-                      NALMARA FASHION
+                    <h1 style="margin: 14px 0 4px 0; color: #FFFFFF; font-size: 27px; font-family: 'Georgia', serif; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;">
+                      NALMARA
                     </h1>
-                    <p style="margin: 0; color: #FFE59E; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase;">
-                      Tradition Woven in Elegance • Pure Silk & Couture
+                    <p style="margin: 0 0 10px 0; color: #F4D58D; font-size: 10.5px; font-weight: 700; letter-spacing: 0.34em; text-transform: uppercase;">
+                      &mdash;&nbsp; FASHION &nbsp;&mdash;
+                    </p>
+                    <p style="margin: 0; color: #E9D5FF; font-size: 11.5px; letter-spacing: 0.08em;">
+                      Curated Silk Sarees &bull; Girls Party Gowns &bull; Bespoke Stitching
                     </p>
                   </td>
                 </tr>
@@ -47,28 +54,34 @@ function getEmailShell(title: string, bodyContent: string): string {
 
           <!-- Email Body Content -->
           <tr>
-            <td style="padding: 32px 28px;">
+            <td style="padding: 32px 28px; background-color: #FFFFFF;">
               ${bodyContent}
             </td>
           </tr>
 
-          <!-- Royal Luxury Footer -->
+          <!-- Pretty Royal Purple Footer -->
           <tr>
-            <td style="background-color: #280619; padding: 24px; text-align: center; border-top: 1.5px solid #D4AF37; color: #FFE59E;">
+            <td style="background: linear-gradient(180deg, #3B0764 0%, #22043B 100%); padding: 26px 24px; text-align: center; border-top: 2px solid #DFB24D; color: #F4D58D;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                 <tr>
-                  <td align="center" style="font-size: 12px; line-height: 1.6; color: #FAF0DD;">
-                    <p style="margin: 0 0 6px 0; font-weight: bold; color: #FFE59E; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em;">
-                      ${BRAND_NAME}
+                  <td align="center" style="font-size: 12px; line-height: 1.65; color: #F3E8FF;">
+                    <p style="margin: 0 0 6px 0; font-weight: 700; color: #F4D58D; font-size: 13px; text-transform: uppercase; letter-spacing: 0.12em;">
+                      ${BRAND_NAME} &bull; Your Design, Our Craft
                     </p>
-                    <p style="margin: 0 0 8px 0; color: #EDE3D2; font-size: 11.5px;">
+                    <p style="margin: 0 0 8px 0; color: #E9D5FF; font-size: 11.5px;">
                       📍 ${STORE_ADDRESS}
                     </p>
-                    <p style="margin: 0 0 12px 0; color: #EDE3D2; font-size: 11.5px;">
-                      📞 WhatsApp / Phone: <a href="tel:${STORE_PHONE}" style="color: #FFE59E; text-decoration: none;">${STORE_PHONE}</a> | ✉️ Email: <a href="mailto:${STORE_EMAIL}" style="color: #FFE59E; text-decoration: none;">${STORE_EMAIL}</a>
+                    <p style="margin: 0 0 12px 0; color: #E9D5FF; font-size: 11.5px;">
+                      📞 Orders: <a href="tel:${STORE_PHONE}" style="color: #FFF3D1; text-decoration: none; font-weight: 600;">${STORE_PHONE}</a>
+                      &nbsp;|&nbsp;
+                      ✂️ Stitching: <a href="tel:${STORE_STITCHING_PHONE}" style="color: #FFF3D1; text-decoration: none; font-weight: 600;">${STORE_STITCHING_PHONE}</a>
+                      <br/>
+                      ✉️ <a href="mailto:${STORE_EMAIL}" style="color: #FFF3D1; text-decoration: none;">${STORE_EMAIL}</a>
+                      &nbsp;|&nbsp;
+                      🌐 <a href="${SITE_URL}" style="color: #FFF3D1; text-decoration: none;">www.nalmarafashion.com</a>
                     </p>
-                    <p style="margin: 0; font-size: 10.5px; color: #BC9E65;">
-                      © ${new Date().getFullYear()} NALMARA FASHION. All rights reserved. Handpicked Kanchipuram Silks & Atelier Tailoring.
+                    <p style="margin: 0; font-size: 10.5px; color: #C4B5FD;">
+                      © ${new Date().getFullYear()} ${BRAND_NAME}. All rights reserved.
                     </p>
                   </td>
                 </tr>
@@ -556,7 +569,7 @@ export async function sendAdminOrderPlacedNotification(order: any): Promise<void
     ? `${shippingAddr.fullName}, ${shippingAddr.addressLine1}${shippingAddr.addressLine2 ? ', ' + shippingAddr.addressLine2 : ''}, ${shippingAddr.city}, ${shippingAddr.state} - ${shippingAddr.postalCode}. Phone: ${shippingAddr.phone}`
     : 'Provided at checkout';
 
-  const adminOrdersUrl = `${SITE_URL.replace(/:\d+$/, ':3001')}/orders`;
+  const adminOrdersUrl = `${ADMIN_SITE_URL}/orders`;
 
   const html = getEmailShell(
     `🚨 NEW ORDER RECEIVED: #${order.orderNumber}`,
@@ -791,4 +804,266 @@ export async function sendAdminNewsletterNotification(subscriberEmail: string): 
   } catch (err) {
     console.error('[Mail Service] Failed to send subscriber welcome email:', err);
   }
+}
+
+// ============================================================================
+// 7. CONTACT FORM ENQUIRY EMAILS (Admin Alert + Customer Acknowledgment)
+// ============================================================================
+export async function sendContactEnquiryEmails(params: {
+  name: string;
+  email: string;
+  phone?: string;
+  enquiryType?: string;
+  message: string;
+}): Promise<void> {
+  const adminEmail = ENV.ADMIN_EMAIL || STORE_EMAIL;
+  const safeName = escapeHtml(params.name.slice(0, 120));
+  const safeEmail = escapeHtml(params.email);
+  const safePhone = escapeHtml((params.phone || 'Not provided').slice(0, 30));
+  const safeType = escapeHtml((params.enquiryType || 'General Enquiry').slice(0, 80));
+  const safeMessage = escapeHtml(params.message.slice(0, 2000)).replace(/\n/g, '<br/>');
+
+  // 1. Pretty Admin Notification Email
+  const adminHtml = getEmailShell(
+    `New Contact Enquiry — ${params.name}`,
+    `
+      <div style="text-align: center; margin-bottom: 22px;">
+        <span style="display: inline-block; padding: 6px 18px; border-radius: 999px; background-color: #F3E8FF; border: 1px solid #C084FC; color: #6B21A8; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;">
+          💌 New Storefront Contact Enquiry
+        </span>
+        <h2 style="font-family: 'Georgia', serif; font-size: 22px; color: #2E0752; margin: 12px 0 4px 0;">
+          Enquiry from ${safeName}
+        </h2>
+        <p style="margin: 0; font-size: 13px; color: #6B4A60;">
+          Category: <strong style="color: #6B21A8;">${safeType}</strong>
+        </p>
+      </div>
+
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #FAF5FF; border: 1px solid #DFB24D; border-radius: 12px; margin-bottom: 18px;">
+        <tr>
+          <td style="padding: 16px 18px; font-size: 13.5px; line-height: 1.7; color: #240A3A;">
+            <p style="margin: 0 0 6px 0;"><strong>👤 Customer Name:</strong> ${safeName}</p>
+            <p style="margin: 0 0 6px 0;"><strong>✉️ Email:</strong> <a href="mailto:${safeEmail}" style="color: #6B21A8; text-decoration: none; font-weight: 600;">${safeEmail}</a></p>
+            <p style="margin: 0 0 6px 0;"><strong>📞 Phone / WhatsApp:</strong> ${safePhone}</p>
+            <p style="margin: 0;"><strong>🏷️ Enquiry Type:</strong> ${safeType}</p>
+          </td>
+        </tr>
+      </table>
+
+      <div style="background-color: #FFFDF9; border: 1px solid #E9D5FF; border-left: 4px solid #7E22CE; border-radius: 10px; padding: 16px 18px; margin-bottom: 22px;">
+        <p style="margin: 0 0 8px 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.14em; color: #6B21A8;">
+          Customer Message
+        </p>
+        <p style="margin: 0; font-size: 14px; line-height: 1.65; color: #2E1437;">
+          ${safeMessage}
+        </p>
+      </div>
+
+      <div style="text-align: center; margin-top: 20px;">
+        <a href="mailto:${safeEmail}?subject=${encodeURIComponent(`Re: Your NALMARA FASHION Enquiry (${params.enquiryType || 'General'})`)}" style="display: inline-block; background: linear-gradient(135deg, #4C1D95 0%, #7E22CE 100%); color: #FFF3D1; text-decoration: none; font-size: 12.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; padding: 12px 28px; border-radius: 999px; border: 1px solid #DFB24D;">
+          Reply to ${safeName} →
+        </a>
+      </div>
+    `
+  );
+
+  // 2. Pretty Customer Acknowledgment Email
+  const customerHtml = getEmailShell(
+    'We Received Your Enquiry — NALMARA FASHION',
+    `
+      <div style="text-align: center; margin-bottom: 22px;">
+        <span style="display: inline-block; padding: 6px 18px; border-radius: 999px; background-color: #F3E8FF; border: 1px solid #C084FC; color: #6B21A8; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;">
+          ✦ Enquiry Confirmed
+        </span>
+        <h2 style="font-family: 'Georgia', serif; font-size: 22px; color: #2E0752; margin: 12px 0 6px 0;">
+          Vanakkam, ${safeName}! 🌸
+        </h2>
+        <p style="margin: 0; font-size: 13.5px; color: #5B3C63;">
+          Thank you for contacting <strong>NALMARA FASHION</strong>.
+        </p>
+      </div>
+
+      <p style="font-size: 14px; line-height: 1.7; color: #3A2242; margin-bottom: 16px;">
+        Our boutique concierge team in Thoothukudi has received your enquiry regarding <strong>${safeType}</strong>. A dedicated stylist or master tailor will review your message and respond within <strong>24 business hours</strong>.
+      </p>
+
+      <div style="background-color: #FAF5FF; border: 1px solid #DFB24D; border-radius: 12px; padding: 16px 18px; margin-bottom: 22px;">
+        <p style="margin: 0 0 6px 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.14em; color: #6B21A8;">
+          Your Submitted Message
+        </p>
+        <p style="margin: 0; font-size: 13.5px; line-height: 1.6; color: #2E1437; font-style: italic;">
+          &ldquo;${safeMessage}&rdquo;
+        </p>
+      </div>
+
+      <div style="text-align: center; margin: 24px 0 6px 0;">
+        <a href="${SITE_URL}/shop" style="display: inline-block; background: linear-gradient(135deg, #4C1D95 0%, #7E22CE 100%); color: #FFF3D1; text-decoration: none; font-size: 12.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; padding: 13px 30px; border-radius: 999px; border: 1px solid #DFB24D;">
+          Explore Our Collections →
+        </a>
+      </div>
+    `
+  );
+
+  await Promise.allSettled([
+    sendEmail({
+      to: adminEmail,
+      subject: sanitizeHeader(`💌 [NALMARA Enquiry] ${params.enquiryType || 'General'} — ${params.name}`),
+      text: `New Contact Enquiry\nName: ${params.name}\nEmail: ${params.email}\nPhone: ${params.phone || 'Not provided'}\nType: ${params.enquiryType || 'General'}\nMessage: ${params.message}`,
+      html: adminHtml,
+    }),
+    sendEmail({
+      to: params.email,
+      subject: `Thank you for contacting NALMARA FASHION • Enquiry Received`,
+      text: `Vanakkam ${params.name},\n\nThank you for reaching out to NALMARA FASHION regarding ${params.enquiryType || 'General'}. Our team will get back to you within 24 hours.\n\nOrders: ${STORE_PHONE} | Stitching: ${STORE_STITCHING_PHONE}`,
+      html: customerHtml,
+    }),
+  ]);
+}
+
+// ============================================================================
+// 8. STITCHING SERVICES BOOKING EMAILS (Admin Alert + Customer Confirmation)
+// ============================================================================
+export async function sendStitchingBookingEmails(params: {
+  orderNumber: string;
+  measurementCode: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  customerAddress: string;
+  categoryName: string;
+  measurementSummary: string;
+  specifications: string;
+  liningType?: string;
+  estimatedDispatchDate: string;
+  stitchingCharge: number;
+  notes?: string;
+}): Promise<void> {
+  const adminEmail = ENV.ADMIN_EMAIL || STORE_EMAIL;
+  const safeOrderNo = escapeHtml(params.orderNumber);
+  const safeMeasCode = escapeHtml(params.measurementCode);
+  const safeName = escapeHtml(params.customerName);
+  const safePhone = escapeHtml(params.customerPhone);
+  const safeEmail = params.customerEmail ? escapeHtml(params.customerEmail) : '';
+  const safeAddress = escapeHtml(params.customerAddress || 'Thoothukudi');
+  const safeCategory = escapeHtml(params.categoryName);
+  const safeMeas = escapeHtml(params.measurementSummary || 'Online Custom Measurement');
+  const safeSpecs = escapeHtml(params.specifications || 'Standard Couture Finish');
+  const safeLining = escapeHtml(params.liningType || 'Pure Mulmul Cotton (Pre-Washed)');
+  const safeDispatch = escapeHtml(params.estimatedDispatchDate);
+  const safeCharge = Number(params.stitchingCharge || 0).toLocaleString('en-IN');
+  const safeNotes = params.notes ? escapeHtml(params.notes).replace(/\n/g, '<br/>') : '';
+
+  // 1. Pretty Admin Stitching Order Email
+  const adminHtml = getEmailShell(
+    `New Stitching Booking #${params.orderNumber}`,
+    `
+      <div style="text-align: center; margin-bottom: 22px;">
+        <span style="display: inline-block; padding: 6px 18px; border-radius: 999px; background-color: #F3E8FF; border: 1px solid #C084FC; color: #6B21A8; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;">
+          ✂️ New Bespoke Stitching Booking
+        </span>
+        <h2 style="font-family: 'Georgia', serif; font-size: 22px; color: #2E0752; margin: 12px 0 4px 0;">
+          ${safeCategory}
+        </h2>
+        <p style="margin: 0; font-size: 13px; color: #6B21A8; font-weight: 700;">
+          Order #${safeOrderNo} &bull; Measurement ID: ${safeMeasCode}
+        </p>
+      </div>
+
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #FAF5FF; border: 1px solid #DFB24D; border-radius: 12px; margin-bottom: 16px;">
+        <tr>
+          <td style="padding: 16px 18px; font-size: 13.5px; line-height: 1.75; color: #240A3A;">
+            <p style="margin: 0 0 4px 0;"><strong>👤 Customer:</strong> ${safeName}</p>
+            <p style="margin: 0 0 4px 0;"><strong>📞 Phone / WhatsApp:</strong> ${safePhone}</p>
+            ${safeEmail ? `<p style="margin: 0 0 4px 0;"><strong>✉️ Email:</strong> ${safeEmail}</p>` : ''}
+            <p style="margin: 0;"><strong>📍 City / Address:</strong> ${safeAddress}</p>
+          </td>
+        </tr>
+      </table>
+
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #FFFDF9; border: 1px solid #E9D5FF; border-radius: 12px; margin-bottom: 18px;">
+        <tr>
+          <td style="padding: 16px 18px; font-size: 13.5px; line-height: 1.75; color: #240A3A;">
+            <p style="margin: 0 0 6px 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.14em; color: #6B21A8;">
+              Tailoring &amp; Measurement Details
+            </p>
+            <p style="margin: 0 0 4px 0;"><strong>Service:</strong> ${safeCategory}</p>
+            <p style="margin: 0 0 4px 0;"><strong>Specifications:</strong> ${safeSpecs}</p>
+            <p style="margin: 0 0 4px 0;"><strong>Lining:</strong> ${safeLining}</p>
+            <p style="margin: 0 0 4px 0;"><strong>Measurements:</strong> ${safeMeas}</p>
+            <p style="margin: 0 0 4px 0;"><strong>Estimated Dispatch:</strong> ${safeDispatch}</p>
+            <p style="margin: 0;"><strong>Estimated Stitching Charge:</strong> <strong style="color: #6B21A8;">₹${safeCharge}</strong></p>
+            ${safeNotes ? `<p style="margin: 8px 0 0 0; padding-top: 8px; border-top: 1px dashed #E9D5FF;"><strong>Special Notes:</strong> ${safeNotes}</p>` : ''}
+          </td>
+        </tr>
+      </table>
+
+      <div style="text-align: center; margin-top: 20px;">
+        <a href="${ADMIN_SITE_URL}/stitching-orders" style="display: inline-block; background: linear-gradient(135deg, #4C1D95 0%, #7E22CE 100%); color: #FFF3D1; text-decoration: none; font-size: 12.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; padding: 12px 28px; border-radius: 999px; border: 1px solid #DFB24D;">
+          Open Stitching Orders in Admin →
+        </a>
+      </div>
+    `
+  );
+
+  const tasks: Promise<void>[] = [
+    sendEmail({
+      to: adminEmail,
+      subject: sanitizeHeader(`✂️ [New Stitching Booking ${params.orderNumber}] ${params.customerName} — ${params.categoryName}`),
+      text: `New Stitching Booking #${params.orderNumber}\nCustomer: ${params.customerName} (${params.customerPhone})\nService: ${params.categoryName}\nMeasurements: ${params.measurementSummary}\nSpecs: ${params.specifications}\nCharge: ₹${params.stitchingCharge}`,
+      html: adminHtml,
+    }),
+  ];
+
+  // 2. Pretty Customer Confirmation Email (if customer provided email)
+  if (params.customerEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(params.customerEmail)) {
+    const customerHtml = getEmailShell(
+      `Stitching Booking Confirmed #${params.orderNumber}`,
+      `
+        <div style="text-align: center; margin-bottom: 22px;">
+          <span style="display: inline-block; padding: 6px 18px; border-radius: 999px; background-color: #ECFDF5; border: 1px solid #6EE7B7; color: #065F46; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;">
+            ✓ Bespoke Stitching Request Confirmed
+          </span>
+          <h2 style="font-family: 'Georgia', serif; font-size: 22px; color: #2E0752; margin: 12px 0 4px 0;">
+            Thank You, ${safeName}! ✂️
+          </h2>
+          <p style="margin: 0; font-size: 13px; color: #6B21A8; font-weight: 700;">
+            Booking ID: #${safeOrderNo} &bull; Measurement Code: ${safeMeasCode}
+          </p>
+        </div>
+
+        <p style="font-size: 14px; line-height: 1.7; color: #3A2242; margin-bottom: 18px;">
+          Our master tailors at <strong>NALMARA FASHION, Thoothukudi</strong> have received your custom stitching request for <strong>${safeCategory}</strong>. We will contact you shortly on <strong>${safePhone}</strong> to confirm fabric &amp; fitting details.
+        </p>
+
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #FAF5FF; border: 1px solid #DFB24D; border-radius: 12px; margin-bottom: 20px;">
+          <tr>
+            <td style="padding: 16px 18px; font-size: 13.5px; line-height: 1.75; color: #240A3A;">
+              <p style="margin: 0 0 4px 0;"><strong>Service:</strong> ${safeCategory}</p>
+              <p style="margin: 0 0 4px 0;"><strong>Specifications:</strong> ${safeSpecs}</p>
+              <p style="margin: 0 0 4px 0;"><strong>Measurements:</strong> ${safeMeas}</p>
+              <p style="margin: 0 0 4px 0;"><strong>Estimated Dispatch:</strong> ${safeDispatch}</p>
+              <p style="margin: 0;"><strong>Estimated Charge:</strong> <strong style="color: #6B21A8;">₹${safeCharge}</strong></p>
+            </td>
+          </tr>
+        </table>
+
+        <div style="text-align: center; margin-top: 20px;">
+          <a href="${SITE_URL}/stitching-services" style="display: inline-block; background: linear-gradient(135deg, #4C1D95 0%, #7E22CE 100%); color: #FFF3D1; text-decoration: none; font-size: 12.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; padding: 13px 30px; border-radius: 999px; border: 1px solid #DFB24D;">
+            View Stitching Services →
+          </a>
+        </div>
+      `
+    );
+
+    tasks.push(
+      sendEmail({
+        to: params.customerEmail,
+        subject: sanitizeHeader(`✂️ Stitching Booking Confirmed (#${params.orderNumber}) — NALMARA FASHION`),
+        text: `Thank you ${params.customerName}! Your stitching booking #${params.orderNumber} for ${params.categoryName} has been received. Estimated dispatch: ${params.estimatedDispatchDate}. Stitching Desk: ${STORE_STITCHING_PHONE}`,
+        html: customerHtml,
+      })
+    );
+  }
+
+  await Promise.allSettled(tasks);
 }

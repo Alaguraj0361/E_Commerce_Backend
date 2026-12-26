@@ -11,7 +11,7 @@ import { AuthenticatedRequest } from '../middleware/auth.js';
 import { sendSuccess, sendError } from '../utils/apiResponse.js';
 import { ENV } from '../config/env.js';
 import { decrementInventoryAtomic, rollbackInventory } from '../utils/inventory.js';
-import { sendOrderPlacedEmail } from '../services/mail.service.js';
+import { sendOrderPlacedEmail, sendAdminOrderPlacedNotification } from '../services/mail.service.js';
 
 export class CheckoutValidationError extends Error {
   statusCode: number;
@@ -693,11 +693,14 @@ export const verifyRazorpayPayment = async (
         );
       }
 
-      // Send Order Placed confirmation email
+      // Send Order Placed confirmation email to Customer AND alert Admin
       const recipientEmail =
         req.user?.email || updatedOrder.guestEmail || updatedOrder.shippingAddress?.email;
       sendOrderPlacedEmail(updatedOrder, recipientEmail).catch((err) => {
         console.error('[Email Error] Failed to send order confirmation email for verified Razorpay order:', err);
+      });
+      sendAdminOrderPlacedNotification(updatedOrder).catch((err) => {
+        console.error('[Email Error] Failed to send admin order notification for Razorpay order:', err);
       });
     }
 
@@ -818,10 +821,13 @@ export const createCodOrder = async (
       );
     }
 
-    // Send Order Placed confirmation email
+    // Send Order Placed confirmation email to Customer AND alert Admin
     const recipientEmail = req.user?.email || guestEmail || undefined;
     sendOrderPlacedEmail(order, recipientEmail).catch((err) => {
       console.error('[Email Error] Failed to send order placed email for COD order:', err);
+    });
+    sendAdminOrderPlacedNotification(order).catch((err) => {
+      console.error('[Email Error] Failed to send admin order notification for COD order:', err);
     });
 
     sendSuccess(res, 'COD Order placed successfully', {

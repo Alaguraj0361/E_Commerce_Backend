@@ -3,7 +3,7 @@ import { StitchingCategory } from '../models/StitchingCategory.js';
 import { StitchingMeasurement } from '../models/StitchingMeasurement.js';
 import { StitchingOrder } from '../models/StitchingOrder.js';
 import { sendSuccess, sendError } from '../utils/apiResponse.js';
-import { sendEmail } from '../config/mail.js';
+import { sendStitchingBookingEmails } from '../services/mail.service.js';
 import { ENV } from '../config/env.js';
 import { escapeRegex } from '../middleware/sanitize.js';
 
@@ -679,29 +679,25 @@ export const bookStitchingService = async (
       notes: notes || '',
     });
 
-    // 5. Send notification email to admin (with HTML & header escaping)
+    // 5. Send pretty royal purple notification emails to Admin & Customer
     try {
-      await sendEmail({
-        to: ENV.ADMIN_EMAIL || 'nalmarafashion@gmail.com',
-        subject: `[New Stitching Order ${sanitizeHeader(stitchingOrderNumber)}] ${sanitizeHeader(customerName)} - ${sanitizeHeader(resolvedCategoryName)}`,
-        html: `
-          <div style="font-family: serif; color: #1a1a1a; max-width: 600px; border: 1px solid #D4AF37; padding: 24px; border-radius: 12px; background: #FAF8F5;">
-            <h2 style="color: #760159; border-bottom: 2px solid #D4AF37; padding-bottom: 8px;">New Bespoke Stitching Order Received</h2>
-            <p><strong>Order Number:</strong> <span style="color: #760159; font-weight: bold;">${escapeHtml(stitchingOrderNumber)}</span></p>
-            <p><strong>Measurement Code:</strong> ${escapeHtml(measurementCode)}</p>
-            <p><strong>Customer Name:</strong> ${escapeHtml(customerName)}</p>
-            <p><strong>Phone:</strong> ${escapeHtml(customerPhone)}</p>
-            <p><strong>City / Address:</strong> ${escapeHtml(customerAddress || customerCity || 'Thoothukudi')}</p>
-            <p><strong>Service / Category:</strong> ${escapeHtml(resolvedCategoryName)}</p>
-            <p><strong>Specifications:</strong> ${escapeHtml(additionalParts || 'Standard')}</p>
-            <p><strong>Estimated Dispatch:</strong> ${escapeHtml(estimatedDispatchDate)}</p>
-            <p><strong>Stitching Charge:</strong> ₹${escapeHtml(charge)}</p>
-            <p style="margin-top: 20px; font-size: 11px; color: #777;">Access live order details in Nalmara Fashion Admin Panel &gt; Stitching &amp; Dispatch</p>
-          </div>
-        `,
+      await sendStitchingBookingEmails({
+        orderNumber: stitchingOrderNumber,
+        measurementCode,
+        customerName,
+        customerPhone,
+        customerEmail: req.body?.customerEmail || '',
+        customerAddress: customerAddress || customerCity || 'Thoothukudi',
+        categoryName: resolvedCategoryName,
+        measurementSummary: newOrder.measurementSummary || 'Online Custom Measurement',
+        specifications: additionalParts || 'Standard',
+        liningType: step4Choice || 'Pure Mulmul Cotton (Pre-Washed)',
+        estimatedDispatchDate,
+        stitchingCharge: charge,
+        notes: notes || '',
       });
     } catch (e) {
-      console.warn('Failed to send admin email notification for stitching booking:', e);
+      console.warn('Failed to send email notification for stitching booking:', e);
     }
 
     sendSuccess(
