@@ -53,15 +53,18 @@ export const register = async (
 
     setAuthCookies(res, accessToken, refreshToken);
 
-    // Send Welcome Email asynchronously to customer
-    sendWelcomeEmail(user).catch((err) => {
-      console.error('[Email Error] Failed to send welcome email:', err);
-    });
-
-    // Alert Admin about new customer registration
-    sendAdminNewCustomerNotification(user).catch((err) => {
-      console.error('[Email Error] Failed to send admin new customer notification:', err);
-    });
+    // Await Welcome Email & Admin Notification (with 6s safety cap so signup stays fast)
+    await Promise.race([
+      Promise.allSettled([
+        sendWelcomeEmail(user).catch((err) => {
+          console.error('[Email Error] Failed to send welcome email:', err);
+        }),
+        sendAdminNewCustomerNotification(user).catch((err) => {
+          console.error('[Email Error] Failed to send admin new customer notification:', err);
+        }),
+      ]),
+      new Promise((resolve) => setTimeout(resolve, 6000)),
+    ]);
 
     sendSuccess(
       res,

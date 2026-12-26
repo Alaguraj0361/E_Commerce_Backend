@@ -693,15 +693,20 @@ export const verifyRazorpayPayment = async (
         );
       }
 
-      // Send Order Placed confirmation email to Customer AND alert Admin
+      // Await Order Placed confirmation emails to Customer AND Admin (with 6s safety cap)
       const recipientEmail =
         req.user?.email || updatedOrder.guestEmail || updatedOrder.shippingAddress?.email;
-      sendOrderPlacedEmail(updatedOrder, recipientEmail).catch((err) => {
-        console.error('[Email Error] Failed to send order confirmation email for verified Razorpay order:', err);
-      });
-      sendAdminOrderPlacedNotification(updatedOrder).catch((err) => {
-        console.error('[Email Error] Failed to send admin order notification for Razorpay order:', err);
-      });
+      await Promise.race([
+        Promise.allSettled([
+          sendOrderPlacedEmail(updatedOrder, recipientEmail).catch((err) => {
+            console.error('[Email Error] Failed to send order confirmation email for verified Razorpay order:', err);
+          }),
+          sendAdminOrderPlacedNotification(updatedOrder).catch((err) => {
+            console.error('[Email Error] Failed to send admin order notification for Razorpay order:', err);
+          }),
+        ]),
+        new Promise((resolve) => setTimeout(resolve, 6000)),
+      ]);
     }
 
     sendSuccess(res, 'Payment verified successfully', {
@@ -821,14 +826,19 @@ export const createCodOrder = async (
       );
     }
 
-    // Send Order Placed confirmation email to Customer AND alert Admin
-    const recipientEmail = req.user?.email || guestEmail || undefined;
-    sendOrderPlacedEmail(order, recipientEmail).catch((err) => {
-      console.error('[Email Error] Failed to send order placed email for COD order:', err);
-    });
-    sendAdminOrderPlacedNotification(order).catch((err) => {
-      console.error('[Email Error] Failed to send admin order notification for COD order:', err);
-    });
+    // Await Order Placed confirmation emails to Customer AND Admin (with 6s safety cap)
+    const recipientEmail = req.user?.email || guestEmail || order.shippingAddress?.email || undefined;
+    await Promise.race([
+      Promise.allSettled([
+        sendOrderPlacedEmail(order, recipientEmail).catch((err) => {
+          console.error('[Email Error] Failed to send order placed email for COD order:', err);
+        }),
+        sendAdminOrderPlacedNotification(order).catch((err) => {
+          console.error('[Email Error] Failed to send admin order notification for COD order:', err);
+        }),
+      ]),
+      new Promise((resolve) => setTimeout(resolve, 6000)),
+    ]);
 
     sendSuccess(res, 'COD Order placed successfully', {
       orderId: order._id,

@@ -1,6 +1,7 @@
 import { sendEmail } from '../config/mail.js';
 import { ENV } from '../config/env.js';
 import { escapeHtml, sanitizeHeader } from '../middleware/sanitize.js';
+import { User } from '../models/User.js';
 
 const BRAND_NAME = 'NALMARA FASHION';
 const STORE_ADDRESS = 'Q4R8+3FC, 3rd Mile, Near Bus Stop, Thoothukudi, Tamil Nadu, 628008';
@@ -280,7 +281,20 @@ export async function sendOrderPlacedEmail(
   order: any,
   customerEmail?: string
 ): Promise<void> {
-  const recipient = customerEmail || order.shippingAddress?.email || order.user?.email;
+  let recipient =
+    customerEmail ||
+    order.shippingAddress?.email ||
+    order.guestEmail ||
+    order.user?.email;
+
+  if (!recipient && order.user && typeof order.user !== 'object') {
+    const dbUser = await User.findById(order.user).select('email firstName lastName').lean();
+    if (dbUser?.email) recipient = dbUser.email;
+  } else if (!recipient && order.user && !order.user.email) {
+    const dbUser = await User.findById(order.user).select('email firstName lastName').lean();
+    if (dbUser?.email) recipient = dbUser.email;
+  }
+
   if (!recipient) {
     console.warn('[Mail Service] Cannot send Order Placed email: No recipient email found for order', order.orderNumber);
     return;
@@ -541,7 +555,8 @@ export async function sendAdminOrderPlacedNotification(order: any): Promise<void
   const adminEmail = ENV.ADMIN_EMAIL || 'nalmarafashion@gmail.com';
   const customerName = order.shippingAddress?.fullName || order.user?.firstName || 'Valued Patron';
   const customerPhone = order.shippingAddress?.phone || order.user?.phone || 'Not provided';
-  const customerEmail = order.shippingAddress?.email || order.user?.email || 'Not provided';
+  const customerEmail =
+    order.shippingAddress?.email || order.guestEmail || order.user?.email || 'Not provided';
   const paymentMethodLabel = order.paymentMethod === 'cod' ? 'Cash on Delivery (COD)' : order.paymentMethod?.toUpperCase() || 'Prepaid Online';
 
   const itemsHtml = (order.items || [])
@@ -990,7 +1005,7 @@ export async function sendStitchingBookingEmails(params: {
     `
   );
 
-  const tasks: Promise<void>[] = [
+  const tasks: Promise<boolean>[] = [
     sendEmail({
       to: adminEmail,
       subject: sanitizeHeader(`✂️ [New Stitching Booking ${params.orderNumber}] ${params.customerName} — ${params.categoryName}`),
