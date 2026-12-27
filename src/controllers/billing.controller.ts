@@ -299,18 +299,22 @@ export const createBill = async (
       ? paymentMethod
       : 'Cash';
 
+    const safeStatus = paymentStatus === 'Pending' ? 'Pending' : 'Paid';
+
     const parsedReceived = Number(amountReceived);
     const safeAmountReceived =
-      safePaymentMethod === 'Cash' && !Number.isNaN(parsedReceived) && parsedReceived > 0
-        ? round2(parsedReceived)
-        : grandTotal;
+      safeStatus === 'Pending'
+        ? 0
+        : safePaymentMethod === 'Cash' && !Number.isNaN(parsedReceived) && parsedReceived > 0
+          ? round2(parsedReceived)
+          : grandTotal;
 
     const changeDue =
-      safePaymentMethod === 'Cash'
-        ? round2(Math.max(0, safeAmountReceived - grandTotal))
-        : 0;
-
-    const safeStatus = paymentStatus === 'Pending' ? 'Pending' : 'Paid';
+      safeStatus === 'Pending'
+        ? 0
+        : safePaymentMethod === 'Cash'
+          ? round2(Math.max(0, safeAmountReceived - grandTotal))
+          : 0;
 
     // Reopen & edit an existing invoice (keeps the same invoice number)
     let existingBill: IBill | null = null;
@@ -656,6 +660,9 @@ export const markBillPaid = async (
 
     const wasVoided = invoice.paymentStatus === 'Voided';
     invoice.paymentStatus = 'Paid';
+    if (!invoice.amountReceived || invoice.amountReceived <= 0) {
+      invoice.amountReceived = invoice.grandTotal;
+    }
     await invoice.save();
 
     if (wasVoided) {
