@@ -9,6 +9,8 @@ export type BillPaymentStatus = 'Paid' | 'Pending' | 'Voided';
 export interface IBillItem {
   itemType: BillItemType;
   productId?: mongoose.Types.ObjectId | string;
+  resellerPurchaseId?: mongoose.Types.ObjectId | string;
+  resellerItemIndex?: number;
   sku?: string;
   variantId?: string;
   variantSku?: string;
@@ -60,6 +62,14 @@ const BillItemSchema = new Schema<IBillItem>(
     productId: {
       type: Schema.Types.ObjectId,
       ref: 'Product',
+    },
+    resellerPurchaseId: {
+      type: Schema.Types.ObjectId,
+      ref: 'SareePurchase',
+    },
+    resellerItemIndex: {
+      type: Number,
+      min: 0,
     },
     sku: {
       type: String,

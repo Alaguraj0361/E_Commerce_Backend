@@ -23,6 +23,7 @@ export interface ISareePurchaseItem {
   sareeName: string;
   unitPrice: number;
   quantity: number;
+  soldQuantity?: number;
   lineTotal: number;
 }
 
@@ -70,6 +71,11 @@ const SareePurchaseItemSchema = new Schema<ISareePurchaseItem>(
       type: Number,
       required: [true, 'Quantity is required'],
       min: 1,
+    },
+    soldQuantity: {
+      type: Number,
+      default: 0,
+      min: 0,
     },
     lineTotal: {
       type: Number,

@@ -9,6 +9,7 @@ import {
   IBillItem,
 } from '../models/Bill.js';
 import { Product } from '../models/Product.js';
+import { SareePurchase } from '../models/SareePurchase.js';
 import { StitchingOrder } from '../models/StitchingOrder.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { sendError, sendSuccess } from '../utils/apiResponse.js';
@@ -125,6 +126,25 @@ const adjustVariantAndProductStock = async (
   }
 };
 
+const adjustResellerPurchaseStock = async (
+  resellerPurchaseId: mongoose.Types.ObjectId | string,
+  resellerItemIndex: number,
+  deltaSold: number
+): Promise<void> => {
+  if (!resellerPurchaseId || Number.isNaN(resellerItemIndex) || resellerItemIndex < 0 || !deltaSold) {
+    return;
+  }
+  const purchase = await SareePurchase.findById(resellerPurchaseId);
+  if (!purchase || !Array.isArray(purchase.items) || !purchase.items[resellerItemIndex]) {
+    return;
+  }
+  const item = purchase.items[resellerItemIndex];
+  const currentSold = Math.max(0, Number(item.soldQuantity) || 0);
+  item.soldQuantity = Math.min(item.quantity, Math.max(0, currentSold + deltaSold));
+  purchase.markModified('items');
+  await purchase.save();
+};
+
 export const createBill = async (
   req: AuthenticatedRequest,
   res: Response,
@@ -205,6 +225,22 @@ export const createBill = async (
           ? raw.productId
           : undefined;
 
+      const validResellerPurchaseId =
+        typeof raw?.resellerPurchaseId === 'string' &&
+        mongoose.Types.ObjectId.isValid(raw.resellerPurchaseId)
+          ? raw.resellerPurchaseId
+          : undefined;
+      const parsedResellerItemIndex =
+        validResellerPurchaseId && raw?.resellerItemIndex !== undefined
+          ? Math.floor(Number(raw.resellerItemIndex))
+          : undefined;
+      const validResellerItemIndex =
+        parsedResellerItemIndex !== undefined &&
+        !Number.isNaN(parsedResellerItemIndex) &&
+        parsedResellerItemIndex >= 0
+          ? parsedResellerItemIndex
+          : undefined;
+
       const explicitCost = Number(raw?.costPrice);
       const snapshotCost =
         !Number.isNaN(explicitCost) && explicitCost >= 0 && raw?.costPrice !== undefined
@@ -216,6 +252,8 @@ export const createBill = async (
       normalizedItems.push({
         itemType,
         productId: validProductId,
+        resellerPurchaseId: validResellerPurchaseId,
+        resellerItemIndex: validResellerItemIndex,
         sku: typeof raw?.sku === 'string' ? raw.sku.trim() : '',
         variantId: typeof raw?.variantId === 'string' ? raw.variantId.trim() : '',
         variantSku: typeof raw?.variantSku === 'string' ? raw.variantSku.trim() : '',
@@ -301,8 +339,46 @@ export const createBill = async (
               it.variantSku,
               it.quantity
             );
+          } else if (it.resellerPurchaseId && it.resellerItemIndex !== undefined) {
+            await adjustResellerPurchaseStock(
+              it.resellerPurchaseId,
+              it.resellerItemIndex,
+              -it.quantity
+            );
           }
         }
+      }
+    }
+
+    // Validate remaining reseller stock for any reseller-linked items in this bill
+    const resellerDemand = new Map<
+      string,
+      { purchaseId: string; itemIndex: number; qty: number; name: string }
+    >();
+    for (const it of normalizedItems) {
+      if (it.resellerPurchaseId && it.resellerItemIndex !== undefined) {
+        const key = `${String(it.resellerPurchaseId)}::${it.resellerItemIndex}`;
+        const prev = resellerDemand.get(key);
+        resellerDemand.set(key, {
+          purchaseId: String(it.resellerPurchaseId),
+          itemIndex: it.resellerItemIndex,
+          qty: (prev?.qty || 0) + it.quantity,
+          name: it.name,
+        });
+      }
+    }
+    for (const reqItem of resellerDemand.values()) {
+      const rec = await SareePurchase.findById(reqItem.purchaseId).select('items').lean();
+      const targetItem = rec?.items?.[reqItem.itemIndex];
+      if (!targetItem) continue;
+      const available = Math.max(0, targetItem.quantity - (Number(targetItem.soldQuantity) || 0));
+      if (reqItem.qty > available) {
+        sendError(
+          res,
+          `Only ${available} piece(s) left in reseller stock for "${reqItem.name}".`,
+          400
+        );
+        return;
       }
     }
 
@@ -361,7 +437,7 @@ export const createBill = async (
     }
 
     // Safely decrement stock on the exact selected variant (using $elemMatch + arrayFilters)
-    // and sync top-level product stock
+    // and sync top-level product stock, plus update Reseller purchase soldQuantity
     for (const it of normalizedItems) {
       if (it.itemType === 'product' && it.productId) {
         await adjustVariantAndProductStock(
@@ -369,6 +445,12 @@ export const createBill = async (
           it.variantId,
           it.variantSku,
           -it.quantity
+        );
+      } else if (it.resellerPurchaseId && it.resellerItemIndex !== undefined) {
+        await adjustResellerPurchaseStock(
+          it.resellerPurchaseId,
+          it.resellerItemIndex,
+          it.quantity
         );
       }
     }
@@ -516,7 +598,7 @@ export const voidBill = async (
     invoice.paymentStatus = 'Voided';
     await invoice.save();
 
-    // Restore stock for linked product items (exact variant + top-level sync)
+    // Restore stock for linked product items (exact variant + top-level sync) and reseller items
     for (const it of invoice.items) {
       if (it.itemType === 'product' && it.productId) {
         await adjustVariantAndProductStock(
@@ -524,6 +606,12 @@ export const voidBill = async (
           it.variantId,
           it.variantSku,
           it.quantity
+        );
+      } else if (it.resellerPurchaseId && it.resellerItemIndex !== undefined) {
+        await adjustResellerPurchaseStock(
+          it.resellerPurchaseId,
+          it.resellerItemIndex,
+          -it.quantity
         );
       }
     }
@@ -579,6 +667,12 @@ export const markBillPaid = async (
             it.variantSku,
             -it.quantity
           );
+        } else if (it.resellerPurchaseId && it.resellerItemIndex !== undefined) {
+          await adjustResellerPurchaseStock(
+            it.resellerPurchaseId,
+            it.resellerItemIndex,
+            it.quantity
+          );
         }
       }
     }
@@ -614,6 +708,12 @@ export const deleteBill = async (
             it.variantId,
             it.variantSku,
             it.quantity
+          );
+        } else if (it.resellerPurchaseId && it.resellerItemIndex !== undefined) {
+          await adjustResellerPurchaseStock(
+            it.resellerPurchaseId,
+            it.resellerItemIndex,
+            -it.quantity
           );
         }
       }

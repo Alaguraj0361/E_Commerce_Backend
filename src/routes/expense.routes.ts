@@ -9,6 +9,7 @@ import {
   getSareePurchases,
   createSareePurchase,
   updateSareePurchase,
+  updateSareePurchaseStock,
   deleteSareePurchase,
 } from '../controllers/sareePurchase.controller.js';
 import {
@@ -25,6 +26,7 @@ const router = Router();
 router.get('/saree-purchases', authenticate, requireRoles('admin', 'manager', 'cashier'), getSareePurchases);
 router.post('/saree-purchases', authenticate, requireRoles('admin', 'manager', 'cashier'), createSareePurchase);
 router.put('/saree-purchases/:id', authenticate, requireRoles('admin', 'manager'), updateSareePurchase);
+router.patch('/saree-purchases/:id/stock', authenticate, requireRoles('admin', 'manager', 'cashier'), updateSareePurchaseStock);
 router.delete('/saree-purchases/:id', authenticate, requireRoles('admin', 'manager'), deleteSareePurchase);
 
 // Tailor & Aari Work Cost Expenses (mounted before /:id routes)

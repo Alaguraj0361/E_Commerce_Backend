@@ -45,7 +45,8 @@ interface NormalizedPurchasePayload {
 }
 
 const normalizeAndComputePurchase = (
-  body: Record<string, any>
+  body: Record<string, any>,
+  existingItems?: ISareePurchaseItem[]
 ): { data?: NormalizedPurchasePayload; error?: string } => {
   const dealerName = typeof body.dealerName === 'string' ? body.dealerName.trim() : '';
   if (!dealerName) {
@@ -57,7 +58,8 @@ const normalizeAndComputePurchase = (
   }
 
   const normalizedItems: ISareePurchaseItem[] = [];
-  for (const raw of body.items) {
+  for (let idx = 0; idx < body.items.length; idx++) {
+    const raw = body.items[idx];
     const sareeName = typeof raw?.sareeName === 'string' ? raw.sareeName.trim() : '';
     const unitPrice = round2(Number(raw?.unitPrice));
     const quantity = Math.floor(Number(raw?.quantity));
@@ -68,10 +70,16 @@ const normalizeAndComputePurchase = (
       };
     }
 
+    const explicitSold = raw?.soldQuantity !== undefined ? Math.floor(Number(raw.soldQuantity)) : NaN;
+    const prevSold = existingItems?.[idx]?.soldQuantity ?? 0;
+    const rawSold = !Number.isNaN(explicitSold) ? explicitSold : prevSold;
+    const soldQuantity = Math.min(quantity, Math.max(0, rawSold));
+
     normalizedItems.push({
       sareeName,
       unitPrice,
       quantity,
+      soldQuantity,
       lineTotal: round2(unitPrice * quantity),
     });
   }
@@ -285,7 +293,7 @@ export const updateSareePurchase = async (
       return;
     }
 
-    const { data, error } = normalizeAndComputePurchase(req.body);
+    const { data, error } = normalizeAndComputePurchase(req.body, existing.items);
     if (error || !data) {
       sendError(res, error || 'Invalid saree purchase data.', 400);
       return;
@@ -295,6 +303,98 @@ export const updateSareePurchase = async (
     await existing.save();
 
     sendSuccess(res, 'Saree purchase updated successfully', { purchase: existing });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateSareePurchaseStock = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const existing = await SareePurchase.findById(id);
+
+    if (!existing) {
+      sendError(res, 'Saree purchase record not found.', 404);
+      return;
+    }
+
+    const updates = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (updates.length === 0) {
+      sendError(res, 'Please provide at least one item stock update.', 400);
+      return;
+    }
+
+    let quantitiesChanged = false;
+
+    for (const upd of updates) {
+      const idx = Math.floor(Number(upd?.index));
+      if (Number.isNaN(idx) || idx < 0 || idx >= existing.items.length) {
+        continue;
+      }
+
+      const item = existing.items[idx];
+      let nextQty = item.quantity;
+      if (upd?.quantity !== undefined) {
+        const parsedQty = Math.floor(Number(upd.quantity));
+        if (!Number.isNaN(parsedQty) && parsedQty >= 1 && parsedQty !== item.quantity) {
+          nextQty = parsedQty;
+          item.quantity = nextQty;
+          item.lineTotal = round2(item.unitPrice * nextQty);
+          quantitiesChanged = true;
+        }
+      }
+
+      if (upd?.remainingStock !== undefined) {
+        const parsedRemaining = Math.floor(Number(upd.remainingStock));
+        if (!Number.isNaN(parsedRemaining) && parsedRemaining >= 0) {
+          if (parsedRemaining > nextQty) {
+            nextQty = parsedRemaining;
+            item.quantity = nextQty;
+            item.lineTotal = round2(item.unitPrice * nextQty);
+            quantitiesChanged = true;
+          }
+          item.soldQuantity = Math.max(0, nextQty - parsedRemaining);
+        }
+      } else if (upd?.soldQuantity !== undefined) {
+        const parsedSold = Math.floor(Number(upd.soldQuantity));
+        if (!Number.isNaN(parsedSold) && parsedSold >= 0) {
+          item.soldQuantity = Math.min(nextQty, parsedSold);
+        }
+      } else {
+        item.soldQuantity = Math.min(nextQty, Math.max(0, item.soldQuantity || 0));
+      }
+    }
+
+    if (quantitiesChanged) {
+      existing.totalQuantity = existing.items.reduce((acc, it) => acc + it.quantity, 0);
+      existing.subtotal = round2(existing.items.reduce((acc, it) => acc + it.lineTotal, 0));
+      existing.totalAmount = round2(
+        Math.max(
+          0,
+          existing.subtotal +
+            existing.transportCharge +
+            existing.gstAmount -
+            existing.discountAmount
+        )
+      );
+      existing.amountPaid = Math.min(existing.totalAmount, existing.amountPaid);
+      existing.balanceDue = round2(Math.max(0, existing.totalAmount - existing.amountPaid));
+      existing.paymentStatus =
+        existing.balanceDue === 0
+          ? 'Paid'
+          : existing.amountPaid > 0
+            ? 'Partial'
+            : 'Pending';
+    }
+
+    existing.markModified('items');
+    await existing.save();
+
+    sendSuccess(res, 'Reseller stock updated successfully', { purchase: existing });
   } catch (error) {
     next(error);
   }
