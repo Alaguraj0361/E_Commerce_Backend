@@ -486,7 +486,7 @@ export const getProfitReport = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const [allProducts, allOrders, allBills, allResellerPurchases] = await Promise.all([
+    const [allProducts, allOrders, allBills] = await Promise.all([
       Product.find()
         .populate('category', 'name slug')
         .select('name slug sku price compareAtPrice costPrice stock category images isActive createdAt')
@@ -497,15 +497,7 @@ export const getProfitReport = async (
         .sort({ createdAt: -1 })
         .lean(),
       Bill.find().sort({ createdAt: -1 }).lean(),
-      SareePurchase.find({ purchaseType: 'Reseller' }).select('items').lean(),
     ]);
-
-    const resellerCostMap = new Map<string, number>();
-    for (const rec of allResellerPurchases) {
-      (rec.items || []).forEach((it: any, idx: number) => {
-        resellerCostMap.set(`${rec._id.toString()}::${idx}`, round2(Number(it.unitPrice) || 0));
-      });
-    }
 
     const productById = new Map<string, any>();
     const productBySku = new Map<string, any>();
@@ -663,32 +655,25 @@ export const getProfitReport = async (
         );
 
         const rawItems = Array.isArray(bill.items) ? bill.items : [];
-        const readymadeItems = rawItems.filter((item: any) => {
+        const productOnlyItems = rawItems.filter((item: any) => {
           const type = item.itemType || 'product';
-          if (type !== 'product' && type !== 'custom') return false;
-          if (isStitchingLinkedBill && type === 'product' && !item.productId) return false;
+          if (type !== 'product') return false;
+          if (isStitchingLinkedBill && !item.productId) return false;
           return true;
         });
 
-        // Exclude stitching-only POS bills from Readymade Profit report
-        if (readymadeItems.length === 0) {
+        // Exclude stitching-only / custom-only POS bills from Readymade Profit report
+        if (productOnlyItems.length === 0) {
           return null;
         }
 
-        const itemsBreakdown = readymadeItems.map((item: any) => {
-          const type = item.itemType === 'custom' ? ('custom' as const) : ('product' as const);
+        const itemsBreakdown = productOnlyItems.map((item: any) => {
           const qty = Math.max(1, Number(item.quantity) || 1);
           const unitSalePrice = round2(Number(item.unitPrice) || 0);
-          const resellerFallbackCost =
-            item.resellerPurchaseId && item.resellerItemIndex !== undefined
-              ? resellerCostMap.get(`${String(item.resellerPurchaseId)}::${item.resellerItemIndex}`)
-              : undefined;
-          const resolvedSnapshotCost =
-            Number(item.costPrice) > 0 ? Number(item.costPrice) : resellerFallbackCost;
           const { unitPurchaseCost, costMissing, productImage } = resolveUnitCost(
             item.productId,
             item.sku || item.variantSku,
-            resolvedSnapshotCost
+            item.costPrice
           );
           const lineSaleTotal = round2(Number(item.lineTotal) || unitSalePrice * qty);
           const linePurchaseCost = round2(unitPurchaseCost * qty);
@@ -698,9 +683,9 @@ export const getProfitReport = async (
 
           return {
             productId: item.productId ? String(item.productId) : undefined,
-            itemType: type,
+            itemType: 'product' as const,
             name: item.name,
-            sku: item.variantSku || item.sku || (type === 'custom' ? 'WALK-IN' : ''),
+            sku: item.variantSku || item.sku || '',
             image: productImage,
             quantity: qty,
             unitSalePrice,
@@ -725,7 +710,7 @@ export const getProfitReport = async (
             )
         );
         const fullBillDiscount = round2(Number(bill.discountAmount) || 0);
-        const isMixedBill = readymadeItems.length < rawItems.length;
+        const isMixedBill = productOnlyItems.length < rawItems.length;
         const grossSaleAmount = productGrossTotal;
         const discountAmount = isMixedBill
           ? fullBillSubtotal > 0
