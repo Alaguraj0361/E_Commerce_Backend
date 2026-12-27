@@ -9,6 +9,7 @@ import { Expense } from '../models/Expense.js';
 import { SareePurchase } from '../models/SareePurchase.js';
 import { TailorCost } from '../models/TailorCost.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
+import { verifyMailConnection } from '../config/mail.js';
 import { sendSuccess, sendError } from '../utils/apiResponse.js';
 
 const round2 = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -832,6 +833,21 @@ export const bulkUpdateProductCosts = async (
     sendSuccess(res, `Updated purchase cost for ${bulkOps.length} product(s).`, {
       updatedCount: result.modifiedCount ?? bulkOps.length,
       requestedCount: bulkOps.length,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getMailHealth = async (
+  _req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const status = await verifyMailConnection();
+    sendSuccess(res, status.ok ? 'SMTP connection verified' : 'SMTP connection failed', {
+      mail: status,
     });
   } catch (error) {
     next(error);

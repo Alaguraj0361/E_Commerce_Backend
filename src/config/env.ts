@@ -27,12 +27,12 @@ export const ENV = {
   RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET || 'rzp_test_placeholder_secret',
   RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET || '',
   
-  SMTP_HOST: process.env.SMTP_HOST || 'smtp.gmail.com',
+  SMTP_HOST: (process.env.SMTP_HOST || 'smtp.gmail.com').trim(),
   SMTP_PORT: process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 465,
-  SMTP_USER: process.env.SMTP_USER || 'nalmarafashion@gmail.com',
-  SMTP_PASSWORD: process.env.SMTP_PASSWORD || '',
-  EMAIL_FROM: process.env.EMAIL_FROM || 'nalmarafashion@gmail.com',
-  ADMIN_EMAIL: process.env.ADMIN_EMAIL || process.env.SMTP_USER || 'nalmarafashion@gmail.com',
+  SMTP_USER: (process.env.SMTP_USER || 'nalmarafashion@gmail.com').trim(),
+  SMTP_PASSWORD: (process.env.SMTP_PASSWORD || process.env.SMTP_PASS || '').replace(/\s+/g, ''),
+  EMAIL_FROM: (process.env.EMAIL_FROM || process.env.SMTP_USER || 'nalmarafashion@gmail.com').trim(),
+  ADMIN_EMAIL: (process.env.ADMIN_EMAIL || process.env.SMTP_USER || 'nalmarafashion@gmail.com').trim(),
   
   FRONTEND_URL: process.env.FRONTEND_URL || 'http://localhost:3000',
   ADMIN_URL: process.env.ADMIN_URL || '',

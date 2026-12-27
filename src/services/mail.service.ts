@@ -1014,8 +1014,12 @@ export async function sendStitchingBookingEmails(params: {
     }),
   ];
 
-  // 2. Pretty Customer Confirmation Email (if customer provided email)
-  if (params.customerEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(params.customerEmail)) {
+  // 2. Pretty Customer Confirmation Email (if customer provided a real email)
+  if (
+    params.customerEmail &&
+    params.customerEmail.toLowerCase() !== 'stitching@nalmarafashion.com' &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(params.customerEmail)
+  ) {
     const customerHtml = getEmailShell(
       `Stitching Booking Confirmed #${params.orderNumber}`,
       `
