@@ -1,9 +1,11 @@
 import { Response, NextFunction } from 'express';
 import {
   SareePurchase,
+  SAREE_PURCHASE_TYPES,
   SAREE_PURCHASE_PAYMENT_METHODS,
   SAREE_PURCHASE_PAYMENT_STATUSES,
   ISareePurchaseItem,
+  SareePurchaseType,
   SareePurchasePaymentMethod,
   SareePurchasePaymentStatus,
 } from '../models/SareePurchase.js';
@@ -23,6 +25,7 @@ const getTodayDateString = (): string => {
 
 interface NormalizedPurchasePayload {
   purchaseDate: string;
+  purchaseType: SareePurchaseType;
   dealerName: string;
   dealerPhone: string;
   dealerLocation: string;
@@ -83,6 +86,10 @@ const normalizeAndComputePurchase = (
     Math.max(0, subtotal + transportCharge + gstAmount - discountAmount)
   );
 
+  const safePurchaseType: SareePurchaseType = SAREE_PURCHASE_TYPES.includes(body.purchaseType)
+    ? body.purchaseType
+    : 'Wholesale';
+
   const safePaymentMethod: SareePurchasePaymentMethod =
     SAREE_PURCHASE_PAYMENT_METHODS.includes(body.paymentMethod)
       ? body.paymentMethod
@@ -113,6 +120,7 @@ const normalizeAndComputePurchase = (
   return {
     data: {
       purchaseDate,
+      purchaseType: safePurchaseType,
       dealerName,
       dealerPhone: typeof body.dealerPhone === 'string' ? body.dealerPhone.trim() : '',
       dealerLocation: typeof body.dealerLocation === 'string' ? body.dealerLocation.trim() : '',
@@ -144,6 +152,8 @@ export const getSareePurchases = async (
       typeof req.query.paymentStatus === 'string' ? req.query.paymentStatus.trim() : '';
     const paymentMethod =
       typeof req.query.paymentMethod === 'string' ? req.query.paymentMethod.trim() : '';
+    const purchaseType =
+      typeof req.query.purchaseType === 'string' ? req.query.purchaseType.trim() : '';
     const month = typeof req.query.month === 'string' ? req.query.month.trim() : '';
 
     const query: Record<string, any> = {};
@@ -174,6 +184,14 @@ export const getSareePurchases = async (
       SAREE_PURCHASE_PAYMENT_METHODS.includes(paymentMethod as SareePurchasePaymentMethod)
     ) {
       query.paymentMethod = paymentMethod;
+    }
+
+    if (
+      purchaseType &&
+      purchaseType !== 'all' &&
+      SAREE_PURCHASE_TYPES.includes(purchaseType as SareePurchaseType)
+    ) {
+      query.purchaseType = purchaseType;
     }
 
     if (month && /^\d{4}-\d{2}$/.test(month)) {

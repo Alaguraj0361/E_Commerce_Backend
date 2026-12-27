@@ -11,6 +11,10 @@ export const SAREE_PURCHASE_PAYMENT_METHODS = [
 
 export type SareePurchasePaymentMethod = (typeof SAREE_PURCHASE_PAYMENT_METHODS)[number];
 
+export const SAREE_PURCHASE_TYPES = ['Wholesale', 'Reseller'] as const;
+
+export type SareePurchaseType = (typeof SAREE_PURCHASE_TYPES)[number];
+
 export const SAREE_PURCHASE_PAYMENT_STATUSES = ['Paid', 'Partial', 'Pending'] as const;
 
 export type SareePurchasePaymentStatus = (typeof SAREE_PURCHASE_PAYMENT_STATUSES)[number];
@@ -25,6 +29,7 @@ export interface ISareePurchaseItem {
 export interface ISareePurchase extends Document {
   _id: mongoose.Types.ObjectId;
   purchaseDate: string; // YYYY-MM-DD
+  purchaseType: SareePurchaseType;
   dealerName: string;
   dealerPhone?: string;
   dealerLocation?: string;
@@ -81,6 +86,12 @@ const SareePurchaseSchema = new Schema<ISareePurchase>(
       type: String,
       required: [true, 'Purchase date is required'],
       trim: true,
+      index: true,
+    },
+    purchaseType: {
+      type: String,
+      enum: SAREE_PURCHASE_TYPES,
+      default: 'Wholesale',
       index: true,
     },
     dealerName: {
