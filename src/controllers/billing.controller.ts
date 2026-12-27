@@ -659,6 +659,11 @@ export const markBillPaid = async (
     }
 
     const wasVoided = invoice.paymentStatus === 'Voided';
+    const requestedMethod = req.body?.paymentMethod;
+    const allowedPayments: BillPaymentMethod[] = ['Cash', 'UPI', 'Card', 'Split'];
+    if (allowedPayments.includes(requestedMethod)) {
+      invoice.paymentMethod = requestedMethod;
+    }
     invoice.paymentStatus = 'Paid';
     if (!invoice.amountReceived || invoice.amountReceived <= 0) {
       invoice.amountReceived = invoice.grandTotal;
