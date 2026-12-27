@@ -655,19 +655,21 @@ export const getProfitReport = async (
         );
 
         const rawItems = Array.isArray(bill.items) ? bill.items : [];
-        const productOnlyItems = rawItems.filter((item: any) => {
+        const readymadeItems = rawItems.filter((item: any) => {
           const type = item.itemType || 'product';
-          if (type !== 'product') return false;
-          if (isStitchingLinkedBill && !item.productId) return false;
+          if (type === 'stitching') return false;
+          if (isStitchingLinkedBill && type !== 'product' && !item.resellerPurchaseId) {
+            return false;
+          }
           return true;
         });
 
-        // Exclude stitching-only / custom-only POS bills from Readymade Profit report
-        if (productOnlyItems.length === 0) {
+        // Exclude stitching-only POS bills from Readymade Profit report
+        if (readymadeItems.length === 0) {
           return null;
         }
 
-        const itemsBreakdown = productOnlyItems.map((item: any) => {
+        const itemsBreakdown = readymadeItems.map((item: any) => {
           const qty = Math.max(1, Number(item.quantity) || 1);
           const unitSalePrice = round2(Number(item.unitPrice) || 0);
           const { unitPurchaseCost, costMissing, productImage } = resolveUnitCost(
@@ -683,7 +685,7 @@ export const getProfitReport = async (
 
           return {
             productId: item.productId ? String(item.productId) : undefined,
-            itemType: 'product' as const,
+            itemType: (item.itemType === 'custom' ? 'custom' : 'product') as 'product' | 'custom',
             name: item.name,
             sku: item.variantSku || item.sku || '',
             image: productImage,
@@ -710,7 +712,7 @@ export const getProfitReport = async (
             )
         );
         const fullBillDiscount = round2(Number(bill.discountAmount) || 0);
-        const isMixedBill = productOnlyItems.length < rawItems.length;
+        const isMixedBill = readymadeItems.length < rawItems.length;
         const grossSaleAmount = productGrossTotal;
         const discountAmount = isMixedBill
           ? fullBillSubtotal > 0
