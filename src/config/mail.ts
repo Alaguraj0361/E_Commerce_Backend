@@ -1,5 +1,4 @@
 import nodemailer from 'nodemailer';
-import type SMTPTransport from 'nodemailer/lib/smtp-transport/index.js';
 import { ENV } from './env.js';
 
 const smtpHost = (ENV.SMTP_HOST || 'smtp.gmail.com').trim();
@@ -8,9 +7,9 @@ const fallbackPort = primaryPort === 465 ? 587 : 465;
 const smtpUser = (ENV.SMTP_USER || '').trim();
 const smtpPass = (ENV.SMTP_PASSWORD || '').replace(/\s+/g, '');
 
-const buildTransportOptions = (port: number): SMTPTransport.Options => {
+const buildTransportOptions = (port: number): any => {
   const isSecure = port === 465;
-  const opts: SMTPTransport.Options & { family?: number } = {
+  return {
     host: smtpHost,
     port,
     secure: isSecure,
@@ -27,11 +26,10 @@ const buildTransportOptions = (port: number): SMTPTransport.Options => {
           }
         : undefined,
   };
-  return opts;
 };
 
-export const transporter = nodemailer.createTransport(buildTransportOptions(primaryPort));
-const fallbackTransporter = nodemailer.createTransport(buildTransportOptions(fallbackPort));
+export const transporter: any = nodemailer.createTransport(buildTransportOptions(primaryPort));
+const fallbackTransporter: any = nodemailer.createTransport(buildTransportOptions(fallbackPort));
 
 const isRetryableConnectionError = (error: any): boolean => {
   const code = String(error?.code || '').toUpperCase();
