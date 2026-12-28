@@ -1094,7 +1094,7 @@ export const sendAdminTestEmail = async (
     if (!sent) {
       sendError(
         res,
-        `Mail delivery failed via ${status.provider}. ${status.error || 'Check Render Environment variables (BREVO_API_KEY / EMAIL_FROM).'}`,
+        `SMTP mail delivery failed (${status.smtpHost}:${status.primaryPort}). ${status.error || 'Check SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD environment variables.'}`,
         502
       );
       return;

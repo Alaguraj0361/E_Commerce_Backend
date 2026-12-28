@@ -7,92 +7,6 @@ const primaryPort = ENV.SMTP_PORT || 465;
 const fallbackPort = primaryPort === 465 ? 587 : 465;
 const smtpUser = (ENV.SMTP_USER || '').trim();
 const smtpPass = (ENV.SMTP_PASSWORD || '').replace(/\s+/g, '');
-const brevoApiKey = (ENV.BREVO_API_KEY || '').trim();
-const resendApiKey = (ENV.RESEND_API_KEY || '').trim();
-const fromEmail = (ENV.EMAIL_FROM || smtpUser || 'nalmarafashion@gmail.com').trim();
-
-// HTTPS Email Transport #1: Brevo REST API (Port 443 - works on Render Free Tier!)
-const sendViaBrevoHttp = async (options: {
-  to: string;
-  subject: string;
-  text?: string;
-  html?: string;
-}): Promise<boolean> => {
-  if (!brevoApiKey) return false;
-  try {
-    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-      method: 'POST',
-      headers: {
-        'api-key': brevoApiKey,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        sender: { name: 'NALMARA FASHION', email: fromEmail },
-        to: [{ email: options.to }],
-        subject: options.subject,
-        htmlContent: options.html || `<p>${options.text || ''}</p>`,
-        textContent: options.text,
-      }),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      console.error(`[Email Error:BrevoHTTP ${res.status}] To: ${options.to} |`, errText);
-      return false;
-    }
-
-    const data: any = await res.json().catch(() => ({}));
-    console.log(
-      `[Email Sent:BrevoHTTP] To: ${options.to} | Subject: ${options.subject} | MessageId: ${data?.messageId || 'ok'}`
-    );
-    return true;
-  } catch (error: any) {
-    console.error(`[Email Error:BrevoHTTP] Failed to send to ${options.to}:`, error?.message || error);
-    return false;
-  }
-};
-
-// HTTPS Email Transport #2: Resend REST API (Port 443 - works on Render Free Tier!)
-const sendViaResendHttp = async (options: {
-  to: string;
-  subject: string;
-  text?: string;
-  html?: string;
-}): Promise<boolean> => {
-  if (!resendApiKey) return false;
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: `NALMARA FASHION <${fromEmail}>`,
-        to: [options.to],
-        subject: options.subject,
-        html: options.html,
-        text: options.text,
-      }),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      console.error(`[Email Error:ResendHTTP ${res.status}] To: ${options.to} |`, errText);
-      return false;
-    }
-
-    const data: any = await res.json().catch(() => ({}));
-    console.log(
-      `[Email Sent:ResendHTTP] To: ${options.to} | Subject: ${options.subject} | Id: ${data?.id || 'ok'}`
-    );
-    return true;
-  } catch (error: any) {
-    console.error(`[Email Error:ResendHTTP] Failed to send to ${options.to}:`, error?.message || error);
-    return false;
-  }
-};
 
 const buildTransportOptions = (port: number): SMTPTransport.Options => {
   const isSecure = port === 465;
@@ -101,7 +15,7 @@ const buildTransportOptions = (port: number): SMTPTransport.Options => {
     port,
     secure: isSecure,
     requireTLS: !isSecure,
-    family: 4, // Force IPv4 (Render Linux containers often fail IPv6 outbound to Gmail SMTP)
+    family: 4,
     connectionTimeout: 10000,
     greetingTimeout: 10000,
     socketTimeout: 15000,
@@ -136,9 +50,7 @@ const isRetryableConnectionError = (error: any): boolean => {
 };
 
 export const verifyMailConnection = async (): Promise<{
-  provider: 'brevo-http' | 'resend-http' | 'smtp';
-  hasBrevoApiKey: boolean;
-  hasResendApiKey: boolean;
+  provider: 'smtp';
   hasSmtpUser: boolean;
   hasSmtpPassword: boolean;
   smtpHost: string;
@@ -148,72 +60,9 @@ export const verifyMailConnection = async (): Promise<{
   portUsed?: number;
   error?: string;
 }> => {
-  if (brevoApiKey) {
-    try {
-      const res = await fetch('https://api.brevo.com/v3/account', {
-        headers: { 'api-key': brevoApiKey, Accept: 'application/json' },
-      });
-      if (res.ok) {
-        return {
-          provider: 'brevo-http',
-          hasBrevoApiKey: true,
-          hasResendApiKey: Boolean(resendApiKey),
-          hasSmtpUser: Boolean(smtpUser),
-          hasSmtpPassword: Boolean(smtpPass),
-          smtpHost,
-          primaryPort: 443,
-          fallbackPort: 443,
-          ok: true,
-          portUsed: 443,
-        };
-      }
-      const errBody = await res.text();
-      return {
-        provider: 'brevo-http',
-        hasBrevoApiKey: true,
-        hasResendApiKey: Boolean(resendApiKey),
-        hasSmtpUser: Boolean(smtpUser),
-        hasSmtpPassword: Boolean(smtpPass),
-        smtpHost,
-        primaryPort: 443,
-        fallbackPort: 443,
-        ok: false,
-        error: `Brevo API rejected key (HTTP ${res.status}): ${errBody.slice(0, 200)}`,
-      };
-    } catch (err: any) {
-      return {
-        provider: 'brevo-http',
-        hasBrevoApiKey: true,
-        hasResendApiKey: Boolean(resendApiKey),
-        hasSmtpUser: Boolean(smtpUser),
-        hasSmtpPassword: Boolean(smtpPass),
-        smtpHost,
-        primaryPort: 443,
-        fallbackPort: 443,
-        ok: false,
-        error: `Brevo HTTP error: ${err?.message || err}`,
-      };
-    }
-  }
-  if (resendApiKey) {
-    return {
-      provider: 'resend-http',
-      hasBrevoApiKey: false,
-      hasResendApiKey: true,
-      hasSmtpUser: Boolean(smtpUser),
-      hasSmtpPassword: Boolean(smtpPass),
-      smtpHost,
-      primaryPort: 443,
-      fallbackPort: 443,
-      ok: true,
-      portUsed: 443,
-    };
-  }
   if (!smtpUser || !smtpPass) {
     return {
       provider: 'smtp',
-      hasBrevoApiKey: false,
-      hasResendApiKey: false,
       hasSmtpUser: Boolean(smtpUser),
       hasSmtpPassword: Boolean(smtpPass),
       smtpHost,
@@ -228,8 +77,6 @@ export const verifyMailConnection = async (): Promise<{
     await transporter.verify();
     return {
       provider: 'smtp',
-      hasBrevoApiKey: false,
-      hasResendApiKey: false,
       hasSmtpUser: true,
       hasSmtpPassword: true,
       smtpHost,
@@ -244,8 +91,6 @@ export const verifyMailConnection = async (): Promise<{
         await fallbackTransporter.verify();
         return {
           provider: 'smtp',
-          hasBrevoApiKey: false,
-          hasResendApiKey: false,
           hasSmtpUser: true,
           hasSmtpPassword: true,
           smtpHost,
@@ -257,8 +102,6 @@ export const verifyMailConnection = async (): Promise<{
       } catch (fallbackErr: any) {
         return {
           provider: 'smtp',
-          hasBrevoApiKey: false,
-          hasResendApiKey: false,
           hasSmtpUser: true,
           hasSmtpPassword: true,
           smtpHost,
@@ -271,8 +114,6 @@ export const verifyMailConnection = async (): Promise<{
     }
     return {
       provider: 'smtp',
-      hasBrevoApiKey: false,
-      hasResendApiKey: false,
       hasSmtpUser: true,
       hasSmtpPassword: true,
       smtpHost,
@@ -290,21 +131,9 @@ export const sendEmail = async (options: {
   text?: string;
   html?: string;
 }): Promise<boolean> => {
-  // 1. Prefer HTTPS Email APIs (Port 443 - never blocked on Render Free Tier)
-  if (brevoApiKey) {
-    const sent = await sendViaBrevoHttp(options);
-    if (sent) return true;
-  }
-
-  if (resendApiKey) {
-    const sent = await sendViaResendHttp(options);
-    if (sent) return true;
-  }
-
-  // 2. Fallback to SMTP (local dev or Render Paid plan)
   if (!smtpUser || !smtpPass) {
     console.warn(
-      `[Email Skipped - Configure BREVO_API_KEY / RESEND_API_KEY or SMTP credentials] To: ${options.to} | Subject: ${options.subject}`
+      `[Email Skipped - ${!smtpUser ? 'SMTP_USER' : 'SMTP_PASSWORD'} missing] To: ${options.to} | Subject: ${options.subject}`
     );
     return false;
   }
