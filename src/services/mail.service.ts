@@ -422,11 +422,6 @@ export async function sendOrderPlacedEmail(
     text,
     html,
   });
-
-  // Also alert Admin immediately
-  sendAdminOrderPlacedNotification(order).catch((err) => {
-    console.error('[Mail Service] Failed to send admin order alert:', err);
-  });
 }
 
 // ============================================================================

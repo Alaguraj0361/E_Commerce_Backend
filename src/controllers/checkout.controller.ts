@@ -693,7 +693,7 @@ export const verifyRazorpayPayment = async (
         );
       }
 
-      // Await Order Placed confirmation emails to Customer AND Admin (with 6s safety cap)
+      // Await Order Placed confirmation emails to Customer AND Admin (with 10s safety cap)
       const recipientEmail =
         req.user?.email || updatedOrder.guestEmail || updatedOrder.shippingAddress?.email;
       await Promise.race([
@@ -705,7 +705,7 @@ export const verifyRazorpayPayment = async (
             console.error('[Email Error] Failed to send admin order notification for Razorpay order:', err);
           }),
         ]),
-        new Promise((resolve) => setTimeout(resolve, 6000)),
+        new Promise((resolve) => setTimeout(resolve, 10000)),
       ]);
     }
 
@@ -826,7 +826,7 @@ export const createCodOrder = async (
       );
     }
 
-    // Await Order Placed confirmation emails to Customer AND Admin (with 6s safety cap)
+    // Await Order Placed confirmation emails to Customer AND Admin (with 10s safety cap)
     const recipientEmail = req.user?.email || guestEmail || order.shippingAddress?.email || undefined;
     await Promise.race([
       Promise.allSettled([
@@ -837,7 +837,7 @@ export const createCodOrder = async (
           console.error('[Email Error] Failed to send admin order notification for COD order:', err);
         }),
       ]),
-      new Promise((resolve) => setTimeout(resolve, 6000)),
+      new Promise((resolve) => setTimeout(resolve, 10000)),
     ]);
 
     sendSuccess(res, 'COD Order placed successfully', {

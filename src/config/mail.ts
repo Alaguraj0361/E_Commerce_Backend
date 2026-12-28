@@ -149,18 +149,51 @@ export const verifyMailConnection = async (): Promise<{
   error?: string;
 }> => {
   if (brevoApiKey) {
-    return {
-      provider: 'brevo-http',
-      hasBrevoApiKey: true,
-      hasResendApiKey: Boolean(resendApiKey),
-      hasSmtpUser: Boolean(smtpUser),
-      hasSmtpPassword: Boolean(smtpPass),
-      smtpHost,
-      primaryPort: 443,
-      fallbackPort: 443,
-      ok: true,
-      portUsed: 443,
-    };
+    try {
+      const res = await fetch('https://api.brevo.com/v3/account', {
+        headers: { 'api-key': brevoApiKey, Accept: 'application/json' },
+      });
+      if (res.ok) {
+        return {
+          provider: 'brevo-http',
+          hasBrevoApiKey: true,
+          hasResendApiKey: Boolean(resendApiKey),
+          hasSmtpUser: Boolean(smtpUser),
+          hasSmtpPassword: Boolean(smtpPass),
+          smtpHost,
+          primaryPort: 443,
+          fallbackPort: 443,
+          ok: true,
+          portUsed: 443,
+        };
+      }
+      const errBody = await res.text();
+      return {
+        provider: 'brevo-http',
+        hasBrevoApiKey: true,
+        hasResendApiKey: Boolean(resendApiKey),
+        hasSmtpUser: Boolean(smtpUser),
+        hasSmtpPassword: Boolean(smtpPass),
+        smtpHost,
+        primaryPort: 443,
+        fallbackPort: 443,
+        ok: false,
+        error: `Brevo API rejected key (HTTP ${res.status}): ${errBody.slice(0, 200)}`,
+      };
+    } catch (err: any) {
+      return {
+        provider: 'brevo-http',
+        hasBrevoApiKey: true,
+        hasResendApiKey: Boolean(resendApiKey),
+        hasSmtpUser: Boolean(smtpUser),
+        hasSmtpPassword: Boolean(smtpPass),
+        smtpHost,
+        primaryPort: 443,
+        fallbackPort: 443,
+        ok: false,
+        error: `Brevo HTTP error: ${err?.message || err}`,
+      };
+    }
   }
   if (resendApiKey) {
     return {

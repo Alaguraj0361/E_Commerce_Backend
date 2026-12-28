@@ -10,7 +10,8 @@ import { Expense } from '../models/Expense.js';
 import { SareePurchase } from '../models/SareePurchase.js';
 import { TailorCost } from '../models/TailorCost.js';
 import { AuthenticatedRequest } from '../middleware/auth.js';
-import { verifyMailConnection } from '../config/mail.js';
+import { sendEmail, verifyMailConnection } from '../config/mail.js';
+import { ENV } from '../config/env.js';
 import { sendSuccess, sendError } from '../utils/apiResponse.js';
 
 const round2 = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -1065,7 +1066,41 @@ export const getMailHealth = async (
 ): Promise<void> => {
   try {
     const status = await verifyMailConnection();
-    sendSuccess(res, status.ok ? 'SMTP connection verified' : 'SMTP connection failed', {
+    sendSuccess(res, status.ok ? 'Mail transport verified' : 'Mail transport failed', {
+      mail: status,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const sendAdminTestEmail = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const target =
+      (typeof req.body?.to === 'string' && req.body.to.trim()) ||
+      ENV.ADMIN_EMAIL ||
+      'nalmarafashion@gmail.com';
+    const status = await verifyMailConnection();
+    const sent = await sendEmail({
+      to: target,
+      subject: '✅ Live Production Mail Test • NALMARA FASHION',
+      text: `Live production mail test succeeded via ${status.provider} (port ${status.portUsed || status.primaryPort}) at ${new Date().toISOString()}.`,
+      html: `<div style="font-family:sans-serif;padding:20px;border:2px solid #DFB24D;border-radius:14px;background:#FFFDF9;"><h2 style="color:#720156;margin-top:0;">✅ Live Production Mail Working!</h2><p>Provider: <strong>${status.provider}</strong> (Port ${status.portUsed || status.primaryPort})</p><p>Sent to: <strong>${target}</strong></p></div>`,
+    });
+    if (!sent) {
+      sendError(
+        res,
+        `Mail delivery failed via ${status.provider}. ${status.error || 'Check Render Environment variables (BREVO_API_KEY / EMAIL_FROM).'}`,
+        502
+      );
+      return;
+    }
+    sendSuccess(res, `Live test email sent successfully to ${target} via ${status.provider}`, {
+      to: target,
       mail: status,
     });
   } catch (error) {

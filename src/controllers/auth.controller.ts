@@ -53,7 +53,7 @@ export const register = async (
 
     setAuthCookies(res, accessToken, refreshToken);
 
-    // Await Welcome Email & Admin Notification (with 6s safety cap so signup stays fast)
+    // Await Welcome Email & Admin Notification (with 10s safety cap)
     await Promise.race([
       Promise.allSettled([
         sendWelcomeEmail(user).catch((err) => {
@@ -63,7 +63,7 @@ export const register = async (
           console.error('[Email Error] Failed to send admin new customer notification:', err);
         }),
       ]),
-      new Promise((resolve) => setTimeout(resolve, 6000)),
+      new Promise((resolve) => setTimeout(resolve, 10000)),
     ]);
 
     sendSuccess(
