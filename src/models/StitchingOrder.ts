@@ -74,7 +74,7 @@ const StitchingOrderSchema = new Schema<IStitchingOrder>(
     additionalInformation: { type: String, default: '' },
     liningType: { type: String, default: 'Pure Mulmul Cotton (Pre-Washed)' },
     fabricProvidedBy: { type: String, default: 'Customer Provided' },
-    assignedTailor: { type: String, default: 'Master Murugan (Atelier 1)' },
+    assignedTailor: { type: String, default: 'Murugalakshmi' },
     priority: { type: String, default: 'Normal', enum: ['Normal', 'Express (48h)', 'Urgent Wedding VIP'] },
     status: {
       type: String,

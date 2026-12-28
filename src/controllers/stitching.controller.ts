@@ -670,7 +670,7 @@ export const bookStitchingService = async (
       additionalInformation: additionalParts,
       liningType: step4Choice || 'Pure Mulmul Cotton (Pre-Washed)',
       fabricProvidedBy: 'Customer Provided',
-      assignedTailor: 'Master Murugan (Atelier 1)',
+      assignedTailor: 'Murugalakshmi',
       priority: 'Normal',
       status: 'Order Confirmed',
       stitchingCharge: charge,
