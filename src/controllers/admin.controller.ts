@@ -2,6 +2,7 @@ import { Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
 import { Order } from '../models/Order.js';
 import { Bill } from '../models/Bill.js';
+import { StitchingOrder } from '../models/StitchingOrder.js';
 import { Product } from '../models/Product.js';
 import { User, UserRole } from '../models/User.js';
 import { Category } from '../models/Category.js';
@@ -29,6 +30,7 @@ export const getDashboardStats = async (
       totalCustomers,
       totalProducts,
       pendingOrders,
+      outOfStockCount,
       lowStockProducts,
       paidOrders,
       recentOrders,
@@ -36,11 +38,14 @@ export const getDashboardStats = async (
       allExpenses,
       allDressPurchases,
       allTailorCosts,
+      allBills,
+      allStitchingOrders,
     ] = await Promise.all([
       Order.countDocuments(),
       User.countDocuments({ role: 'customer' }),
       Product.countDocuments({ isActive: true }),
       Order.countDocuments({ orderStatus: 'Pending' }),
+      Product.countDocuments({ stock: { $lte: 0 }, isActive: true }),
       Product.find({ stock: { $lte: 5 }, isActive: true }).select('name sku stock price images'),
       Order.find({ paymentStatus: 'Paid', orderStatus: { $nin: ['Cancelled', 'Refunded'] } }).select('total createdAt'),
       Order.find()
@@ -52,20 +57,153 @@ export const getDashboardStats = async (
         .select('title category amount expenseDate paymentMethod paidTo createdAt')
         .sort({ expenseDate: -1, createdAt: -1 }),
       SareePurchase.find()
-        .select('dealerName billNumber purchaseDate totalQuantity totalAmount amountPaid balanceDue paymentStatus paymentMethod createdAt')
+        .select('dealerName billNumber purchaseDate purchaseType items totalQuantity totalAmount amountPaid balanceDue paymentStatus paymentMethod createdAt')
         .sort({ purchaseDate: -1, createdAt: -1 }),
       TailorCost.find()
         .select('workerType workerName entryDate totalAmount amountPaid balanceDue paymentStatus totalPieces createdAt')
         .sort({ entryDate: -1, createdAt: -1 }),
+      Bill.find()
+        .select('invoiceNumber customerName customerPhone items grandTotal paymentMethod paymentStatus stitchingOrderId stitchingOrderNumber createdAt')
+        .sort({ createdAt: -1 })
+        .lean(),
+      StitchingOrder.find()
+        .select('stitchingOrderNumber customerName categoryName estimatedDispatchDate status stitchingCharge advancePaid balanceDue posInvoiceNumber')
+        .lean(),
     ]);
 
-    // Total Revenue & Expenses
-    const totalRevenue = paidOrders.reduce((sum, order) => sum + (order.total || 0), 0);
+    // Use IST date strings (UTC+5:30) for accurate local Today / Month reporting
+    const toIstDateStr = (d: Date | string): string => {
+      const dt = typeof d === 'string' ? new Date(d) : d;
+      const istMs = dt.getTime() + 5.5 * 60 * 60 * 1000;
+      return new Date(istMs).toISOString().slice(0, 10);
+    };
 
     const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
-    const monthPrefix = now.toISOString().slice(0, 7);
+    const todayStr = toIstDateStr(now);
+    const monthPrefix = todayStr.slice(0, 7);
 
+    // 1. Online Storefront Revenue (Paid & Non-Cancelled)
+    let onlineRevenueTotal = 0;
+    let onlineRevenueMonth = 0;
+    let onlineRevenueToday = 0;
+    let onlineOrdersMonth = 0;
+    let onlineOrdersToday = 0;
+
+    for (const order of paidOrders) {
+      const amt = Number(order.total) || 0;
+      onlineRevenueTotal += amt;
+      if (order.createdAt) {
+        const dStr = toIstDateStr(order.createdAt);
+        if (dStr.startsWith(monthPrefix)) {
+          onlineRevenueMonth += amt;
+          onlineOrdersMonth += 1;
+        }
+        if (dStr === todayStr) {
+          onlineRevenueToday += amt;
+          onlineOrdersToday += 1;
+        }
+      }
+    }
+
+    // 2. POS Counter Billing (Product Bills vs Stitching Bills, Paid vs Unpaid)
+    let posProductPaidTotal = 0;
+    let posProductPaidMonth = 0;
+    let posProductPaidToday = 0;
+    let posProductUnpaidTotal = 0;
+    let posProductUnpaidCount = 0;
+    let posProductCount = 0;
+
+    let posStitchingPaidTotal = 0;
+    let posStitchingPaidMonth = 0;
+    let posStitchingPaidToday = 0;
+    let posStitchingUnpaidTotal = 0;
+    let posStitchingUnpaidCount = 0;
+    let posStitchingCount = 0;
+
+    let posUnpaidMonth = 0;
+    let posCashToday = 0;
+    let posDigitalToday = 0;
+
+    const isStitchingBill = (b: any): boolean =>
+      Boolean(b.stitchingOrderId || b.stitchingOrderNumber) ||
+      Boolean(Array.isArray(b.items) && b.items.some((it: any) => it.itemType === 'stitching'));
+
+    for (const bill of allBills) {
+      if (bill.paymentStatus === 'Voided') continue;
+      const amt = Number(bill.grandTotal) || 0;
+      const dStr = bill.createdAt ? toIstDateStr(bill.createdAt) : '';
+      const isMonth = dStr.startsWith(monthPrefix);
+      const isToday = dStr === todayStr;
+      const isUnpaid = bill.paymentStatus === 'Pending';
+      const isStitch = isStitchingBill(bill);
+
+      if (isStitch) {
+        posStitchingCount += 1;
+        if (isUnpaid) {
+          posStitchingUnpaidTotal += amt;
+          posStitchingUnpaidCount += 1;
+          if (isMonth) posUnpaidMonth += amt;
+        } else {
+          posStitchingPaidTotal += amt;
+          if (isMonth) posStitchingPaidMonth += amt;
+          if (isToday) {
+            posStitchingPaidToday += amt;
+            if (bill.paymentMethod === 'Cash') posCashToday += amt;
+            else posDigitalToday += amt;
+          }
+        }
+      } else {
+        posProductCount += 1;
+        if (isUnpaid) {
+          posProductUnpaidTotal += amt;
+          posProductUnpaidCount += 1;
+          if (isMonth) posUnpaidMonth += amt;
+        } else {
+          posProductPaidTotal += amt;
+          if (isMonth) posProductPaidMonth += amt;
+          if (isToday) {
+            posProductPaidToday += amt;
+            if (bill.paymentMethod === 'Cash') posCashToday += amt;
+            else posDigitalToday += amt;
+          }
+        }
+      }
+    }
+
+    const posPaidTotal = round2(posProductPaidTotal + posStitchingPaidTotal);
+    const posPaidMonth = round2(posProductPaidMonth + posStitchingPaidMonth);
+    const posPaidToday = round2(posProductPaidToday + posStitchingPaidToday);
+    const posUnpaidTotal = round2(posProductUnpaidTotal + posStitchingUnpaidTotal);
+    const posUnpaidCount = posProductUnpaidCount + posStitchingUnpaidCount;
+
+    const combinedRevenueTotal = round2(onlineRevenueTotal + posPaidTotal);
+    const combinedRevenueMonth = round2(onlineRevenueMonth + posPaidMonth);
+    const combinedRevenueToday = round2(onlineRevenueToday + posPaidToday);
+
+    // 3. Stitching Studio Live Pipeline
+    let stitchingActiveJobs = 0;
+    let stitchingDueToday = 0;
+    let stitchingOverdue = 0;
+    let stitchingReadyOrDispatched = 0;
+    let stitchingAdvanceTotal = 0;
+    let stitchingBalanceDue = 0;
+
+    for (const st of allStitchingOrders) {
+      const status = String(st.status || '');
+      const isCompleted = status === 'Delivered' || status === 'Dispatched';
+      if (!isCompleted) {
+        stitchingActiveJobs += 1;
+        if (st.estimatedDispatchDate === todayStr) stitchingDueToday += 1;
+        else if (st.estimatedDispatchDate && st.estimatedDispatchDate < todayStr) stitchingOverdue += 1;
+      }
+      if ((status === 'Ready for Dispatch' || status === 'Dispatched' || status === 'Delivered') && !st.posInvoiceNumber) {
+        stitchingReadyOrDispatched += 1;
+      }
+      stitchingAdvanceTotal += Number(st.advancePaid) || 0;
+      stitchingBalanceDue += Number(st.balanceDue) || 0;
+    }
+
+    // 4. Expenses Breakdown (Other + Dress Purchases + Tailor Costs)
     let otherExpensesTotal = 0;
     let otherExpensesMonth = 0;
     let otherExpensesToday = 0;
@@ -80,6 +218,10 @@ export const getDashboardStats = async (
     let dressPurchaseTotal = 0;
     let dressPurchaseMonth = 0;
     let dressPurchaseToday = 0;
+    let wholesalePurchaseTotal = 0;
+    let resellerPurchaseTotal = 0;
+    let resellerBoughtPieces = 0;
+    let resellerSoldPieces = 0;
     let dealerBalanceDue = 0;
     let totalPurchasedPieces = 0;
 
@@ -90,6 +232,16 @@ export const getDashboardStats = async (
       if (pur.purchaseDate === todayStr) dressPurchaseToday += amt;
       dealerBalanceDue += Number(pur.balanceDue) || 0;
       totalPurchasedPieces += Number(pur.totalQuantity) || 0;
+
+      if ((pur as any).purchaseType === 'Reseller') {
+        resellerPurchaseTotal += amt;
+        for (const it of (pur as any).items || []) {
+          resellerBoughtPieces += Number(it.quantity) || 0;
+          resellerSoldPieces += Math.min(Number(it.quantity) || 0, Math.max(0, Number(it.soldQuantity) || 0));
+        }
+      } else {
+        wholesalePurchaseTotal += amt;
+      }
     }
 
     let tailorCostTotal = 0;
@@ -109,25 +261,35 @@ export const getDashboardStats = async (
     const totalExpenses = round2(otherExpensesTotal + dressPurchaseTotal + tailorCostTotal);
     const thisMonthExpenses = round2(otherExpensesMonth + dressPurchaseMonth + tailorCostMonth);
     const todayExpenses = round2(otherExpensesToday + dressPurchaseToday + tailorCostToday);
-    const netCashFlow = round2(totalRevenue - totalExpenses);
+    const totalPayables = round2(dealerBalanceDue + tailorBalanceDue);
+    const netCashFlow = round2(combinedRevenueTotal - totalExpenses);
+    const thisMonthNetCashFlow = round2(combinedRevenueMonth - thisMonthExpenses);
+    const todayNetCashFlow = round2(combinedRevenueToday - todayExpenses);
 
-    // Sales & Expenses over last 7 days
-    const last7Days: { date: string; sales: number; expenses: number; orders: number }[] = [];
+    // 5. Combined Sales (Online + POS Paid) & Expenses over last 7 days
+    const last7Days: {
+      date: string;
+      sales: number;
+      onlineSales: number;
+      posSales: number;
+      expenses: number;
+      orders: number;
+    }[] = [];
 
     for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(now.getDate() - i);
-      const dateStr = d.toISOString().slice(0, 10);
+      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
+      const dateStr = toIstDateStr(d);
 
-      const dayOrders = paidOrders.filter((o) => {
-        if (!o.createdAt) return false;
-        try {
-          return new Date(o.createdAt).toISOString().slice(0, 10) === dateStr;
-        } catch {
-          return false;
-        }
-      });
-      const daySales = dayOrders.reduce((sum, o) => sum + (o.total || 0), 0);
+      const dayOrders = paidOrders.filter((o) => o.createdAt && toIstDateStr(o.createdAt) === dateStr);
+      const dayOnlineSales = dayOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+
+      const dayPosBills = allBills.filter(
+        (b) =>
+          b.paymentStatus === 'Paid' &&
+          b.createdAt &&
+          toIstDateStr(b.createdAt) === dateStr
+      );
+      const dayPosSales = dayPosBills.reduce((sum, b) => sum + (Number(b.grandTotal) || 0), 0);
 
       const dayOtherExpenses = allExpenses
         .filter((e) => e.expenseDate === dateStr)
@@ -141,9 +303,11 @@ export const getDashboardStats = async (
 
       last7Days.push({
         date: dateStr,
-        sales: round2(daySales),
+        sales: round2(dayOnlineSales + dayPosSales),
+        onlineSales: round2(dayOnlineSales),
+        posSales: round2(dayPosSales),
         expenses: round2(dayOtherExpenses + dayDressExpenses + dayTailorCosts),
-        orders: dayOrders.length,
+        orders: dayOrders.length + dayPosBills.length,
       });
     }
 
@@ -155,12 +319,64 @@ export const getDashboardStats = async (
 
     sendSuccess(res, 'Admin analytics retrieved successfully', {
       metrics: {
-        totalRevenue: round2(totalRevenue),
+        // Combined Business Totals
+        totalRevenue: combinedRevenueTotal,
+        combinedRevenueTotal,
+        combinedRevenueMonth,
+        combinedRevenueToday,
+        netCashFlow,
+        thisMonthNetCashFlow,
+        todayNetCashFlow,
+
+        // Online Storefront
+        onlineRevenueTotal: round2(onlineRevenueTotal),
+        onlineRevenueMonth: round2(onlineRevenueMonth),
+        onlineRevenueToday: round2(onlineRevenueToday),
+        onlineOrdersMonth,
+        onlineOrdersToday,
         totalOrders,
+        pendingOrders,
+
+        // POS Billing (Product + Stitching)
+        posPaidTotal,
+        posPaidMonth,
+        posPaidToday,
+        posProductPaidTotal: round2(posProductPaidTotal),
+        posProductPaidMonth: round2(posProductPaidMonth),
+        posProductPaidToday: round2(posProductPaidToday),
+        posProductUnpaidTotal: round2(posProductUnpaidTotal),
+        posProductUnpaidCount,
+        posProductCount,
+        posStitchingPaidTotal: round2(posStitchingPaidTotal),
+        posStitchingPaidMonth: round2(posStitchingPaidMonth),
+        posStitchingPaidToday: round2(posStitchingPaidToday),
+        posStitchingUnpaidTotal: round2(posStitchingUnpaidTotal),
+        posStitchingUnpaidCount,
+        posStitchingCount,
+        posUnpaidTotal,
+        posUnpaidCount,
+        posUnpaidMonth: round2(posUnpaidMonth),
+        posCashToday: round2(posCashToday),
+        posDigitalToday: round2(posDigitalToday),
+
+        // Stitching Studio Pipeline
+        stitchingActiveJobs,
+        stitchingDueToday,
+        stitchingOverdue,
+        stitchingReadyOrDispatched,
+        stitchingAdvanceTotal: round2(stitchingAdvanceTotal),
+        stitchingBalanceDue: round2(stitchingBalanceDue),
+
+        // Catalog, Customers & Reseller Stock
         totalCustomers,
         totalProducts,
-        pendingOrders,
         lowStockCount: lowStockProducts.length,
+        outOfStockCount,
+        resellerBoughtPieces,
+        resellerSoldPieces,
+        resellerInStockPieces: Math.max(0, resellerBoughtPieces - resellerSoldPieces),
+
+        // Expenses & Payables
         totalExpenses,
         thisMonthExpenses,
         todayExpenses,
@@ -168,16 +384,19 @@ export const getDashboardStats = async (
         otherExpensesMonth: round2(otherExpensesMonth),
         dressPurchaseTotal: round2(dressPurchaseTotal),
         dressPurchaseMonth: round2(dressPurchaseMonth),
+        wholesalePurchaseTotal: round2(wholesalePurchaseTotal),
+        resellerPurchaseTotal: round2(resellerPurchaseTotal),
         dealerBalanceDue: round2(dealerBalanceDue),
         tailorCostTotal: round2(tailorCostTotal),
         tailorCostMonth: round2(tailorCostMonth),
         tailorBalanceDue: round2(tailorBalanceDue),
+        totalPayables,
         totalPurchasedPieces,
-        netCashFlow,
       },
       lowStockProducts,
       salesChart: last7Days,
       recentOrders,
+      recentBills: allBills.slice(0, 6),
       recentExpenses: allExpenses.slice(0, 5),
       recentDressPurchases: allDressPurchases.slice(0, 5),
       topProducts,
