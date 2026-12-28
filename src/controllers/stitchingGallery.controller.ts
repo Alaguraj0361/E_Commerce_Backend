@@ -33,15 +33,24 @@ export const createStitchingGalleryItem = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const { serviceSlug, serviceName, modelName, imageUrl, isActive, displayOrder } = req.body;
+    const { serviceSlug, serviceName, modelName, imageUrl, galleryImages, isActive, displayOrder } =
+      req.body;
 
     const cleanSlug = typeof serviceSlug === 'string' ? serviceSlug.trim().toLowerCase() : '';
     const cleanServiceName = typeof serviceName === 'string' ? serviceName.trim() : '';
     const cleanModelName = typeof modelName === 'string' ? modelName.trim() : '';
-    const cleanImageUrl = typeof imageUrl === 'string' ? imageUrl.trim() : '';
+    const rawGallery: string[] = Array.isArray(galleryImages)
+      ? galleryImages
+          .map((u: unknown) => (typeof u === 'string' ? u.trim() : ''))
+          .filter(Boolean)
+      : [];
+    const uniqueGallery = Array.from(new Set(rawGallery));
+    const cleanImageUrl =
+      uniqueGallery[0] || (typeof imageUrl === 'string' ? imageUrl.trim() : '');
+    const finalGallery = uniqueGallery.length > 0 ? uniqueGallery : cleanImageUrl ? [cleanImageUrl] : [];
 
     if (!cleanSlug || !cleanServiceName || !cleanModelName || !cleanImageUrl) {
-      sendError(res, 'Service, model name, and gallery image are required', 400);
+      sendError(res, 'Service, model name, and at least one gallery image are required', 400);
       return;
     }
 
@@ -50,6 +59,7 @@ export const createStitchingGalleryItem = async (
       serviceName: cleanServiceName,
       modelName: cleanModelName,
       imageUrl: cleanImageUrl,
+      galleryImages: finalGallery,
       isActive: isActive !== undefined ? Boolean(isActive) : true,
       displayOrder: Number.isFinite(Number(displayOrder)) ? Number(displayOrder) : 0,
     });
@@ -72,7 +82,8 @@ export const updateStitchingGalleryItem = async (
       return;
     }
 
-    const { serviceSlug, serviceName, modelName, imageUrl, isActive, displayOrder } = req.body;
+    const { serviceSlug, serviceName, modelName, imageUrl, galleryImages, isActive, displayOrder } =
+      req.body;
     const updates: Record<string, unknown> = {};
 
     if (typeof serviceSlug === 'string' && serviceSlug.trim()) {
@@ -84,7 +95,19 @@ export const updateStitchingGalleryItem = async (
     if (typeof modelName === 'string' && modelName.trim()) {
       updates.modelName = modelName.trim();
     }
-    if (typeof imageUrl === 'string' && imageUrl.trim()) {
+    if (Array.isArray(galleryImages)) {
+      const cleaned = Array.from(
+        new Set(
+          galleryImages
+            .map((u: unknown) => (typeof u === 'string' ? u.trim() : ''))
+            .filter(Boolean)
+        )
+      );
+      if (cleaned.length > 0) {
+        updates.galleryImages = cleaned;
+        updates.imageUrl = cleaned[0];
+      }
+    } else if (typeof imageUrl === 'string' && imageUrl.trim()) {
       updates.imageUrl = imageUrl.trim();
     }
     if (isActive !== undefined) {

@@ -5,6 +5,7 @@ export interface IStitchingGallery extends Document {
   serviceName: string;
   modelName: string;
   imageUrl: string;
+  galleryImages?: string[];
   isActive: boolean;
   displayOrder: number;
   createdAt: Date;
@@ -35,6 +36,10 @@ const StitchingGallerySchema = new Schema<IStitchingGallery>(
       type: String,
       required: true,
       trim: true,
+    },
+    galleryImages: {
+      type: [String],
+      default: [],
     },
     isActive: {
       type: Boolean,
