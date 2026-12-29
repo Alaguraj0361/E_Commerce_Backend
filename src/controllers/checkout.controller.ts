@@ -22,6 +22,61 @@ export class CheckoutValidationError extends Error {
   }
 }
 
+/**
+ * Generates the next sequential order number starting from 1: ORD-0001, ORD-0002, ...
+ * Scans existing sequential orders so clearing all orders cleanly resets numbering to ORD-0001.
+ */
+export const generateNextOrderNumber = async (): Promise<string> => {
+  const existingOrders = await Order.find(
+    { orderNumber: /^ORD-\d+$/i },
+    { orderNumber: 1 }
+  ).lean();
+
+  let maxSeq = 0;
+  for (const doc of existingOrders) {
+    const match = String(doc.orderNumber || '').match(/^ORD-(\d+)$/i);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (!Number.isNaN(num) && num > maxSeq) {
+        maxSeq = num;
+      }
+    }
+  }
+
+  let candidate = maxSeq + 1;
+  while (true) {
+    const orderNumber = `ORD-${String(candidate).padStart(4, '0')}`;
+    const exists = await Order.exists({ orderNumber });
+    if (!exists) return orderNumber;
+    candidate += 1;
+  }
+};
+
+/**
+ * Creates an Order with a sequential orderNumber, retrying automatically on rare concurrent collisions.
+ */
+const createOrderWithSequentialNumber = async (orderPayload: Record<string, any>) => {
+  const maxAttempts = 5;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const orderNumber = await generateNextOrderNumber();
+    try {
+      return await Order.create({
+        ...orderPayload,
+        orderNumber,
+      });
+    } catch (err: any) {
+      const isDuplicateOrderNumber =
+        err?.code === 11000 &&
+        (err?.keyPattern?.orderNumber || String(err?.message || '').includes('orderNumber'));
+      if (isDuplicateOrderNumber && attempt < maxAttempts) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error('Unable to allocate a unique sequential order number. Please try again.');
+};
+
 export const calculateOrderTotals = async (
   items: Array<{ productId: string; variantId?: string; quantity: number }>,
   couponCode?: string,
@@ -224,14 +279,8 @@ export const createCheckoutSession = async (
     const { verifiedItems, subtotal, discount, shippingFee, tax, total } =
       await calculateOrderTotals(items, couponCode);
 
-    // Generate readable order number: ORD-YYYYMMDD-XXXX
-    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const randStr = Math.floor(1000 + Math.random() * 9000).toString();
-    const orderNumber = `ORD-${dateStr}-${randStr}`;
-
-    // Create Order with 'Pending' status
-    const order = await Order.create({
-      orderNumber,
+    // Create Order with 'Pending' status and sequential order number (ORD-0001, ORD-0002, ...)
+    const order = await createOrderWithSequentialNumber({
       user: req.user._id,
       items: verifiedItems,
       shippingAddress,
@@ -437,14 +486,8 @@ export const createRazorpayOrder = async (
       return;
     }
 
-    // Format readable order number: ORD-YYYYMMDD-XXXX
-    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const randStr = Math.floor(1000 + Math.random() * 9000).toString();
-    const orderNumber = `ORD-${dateStr}-${randStr}`;
-
-    // Create Order with 'Pending' status (supports both authenticated and guest orders)
-    const order = await Order.create({
-      orderNumber,
+    // Create Order with 'Pending' status and sequential order number (ORD-0001, ORD-0002, ...)
+    const order = await createOrderWithSequentialNumber({
       user: req.user?._id,
       isGuest: !req.user,
       guestEmail: !req.user ? guestEmail : '',
@@ -760,10 +803,6 @@ export const createCodOrder = async (
 
     const guestSessionId = req.headers['x-guest-id'] ? String(req.headers['x-guest-id']).trim() : '';
 
-    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const randStr = Math.floor(1000 + Math.random() * 9000).toString();
-    const orderNumber = `ORD-${dateStr}-${randStr}`;
-
     // 1. Atomically decrement stock with race-condition and overselling prevention
     const decrementResult = await decrementInventoryAtomic(verifiedItems);
     if (!decrementResult.success) {
@@ -773,8 +812,7 @@ export const createCodOrder = async (
 
     let order;
     try {
-      order = await Order.create({
-        orderNumber,
+      order = await createOrderWithSequentialNumber({
         user: req.user?._id,
         isGuest: !req.user,
         guestEmail: !req.user ? guestEmail : '',

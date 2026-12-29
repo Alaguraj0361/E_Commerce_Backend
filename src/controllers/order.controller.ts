@@ -99,7 +99,7 @@ export const trackOrderPublic = async (
     if (!order) {
       res.status(200).json({
         success: false,
-        message: `No order found matching "${clean}". Please verify your Order ID (e.g. ORD-20260929-9377) from your order confirmation email or SMS.`,
+        message: `No order found matching "${clean}". Please verify your Order ID (e.g. ORD-0001) from your order confirmation email or SMS.`,
         data: null,
       });
       return;
