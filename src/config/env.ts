@@ -31,6 +31,8 @@ export const ENV = {
   SMTP_PORT: process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 465,
   SMTP_USER: (process.env.SMTP_USER || 'nalmarafashion@gmail.com').trim(),
   SMTP_PASSWORD: (process.env.SMTP_PASSWORD || process.env.SMTP_PASS || '').replace(/\s+/g, ''),
+  EMAIL_SERVICE_URL: (process.env.EMAIL_SERVICE_URL || '').trim(),
+  EMAIL_API_SECRET: (process.env.EMAIL_API_SECRET || '').trim(),
   EMAIL_FROM: (process.env.EMAIL_FROM || process.env.SMTP_USER || 'nalmarafashion@gmail.com').trim(),
   ADMIN_EMAIL: (process.env.ADMIN_EMAIL || process.env.SMTP_USER || 'nalmarafashion@gmail.com').trim(),
   

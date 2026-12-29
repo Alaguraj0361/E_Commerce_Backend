@@ -6,6 +6,8 @@ const primaryPort = ENV.SMTP_PORT || 465;
 const fallbackPort = primaryPort === 465 ? 587 : 465;
 const smtpUser = (ENV.SMTP_USER || '').trim();
 const smtpPass = (ENV.SMTP_PASSWORD || '').replace(/\s+/g, '');
+const emailServiceUrl = (ENV.EMAIL_SERVICE_URL || '').trim();
+const emailApiSecret = (ENV.EMAIL_API_SECRET || '').trim();
 
 const buildTransportOptions = (port: number): any => {
   const isSecure = port === 465;
@@ -47,8 +49,57 @@ const isRetryableConnectionError = (error: any): boolean => {
   );
 };
 
+// Primary Production Transport: Vercel /api/send-email SMTP Relay over HTTPS (Port 443)
+// Same proven architecture as Karthick Earth Movers (bypasses Render Free Tier SMTP block)
+const sendViaVercelRelay = async (options: {
+  to: string;
+  subject: string;
+  text?: string;
+  html?: string;
+}): Promise<boolean> => {
+  if (!emailServiceUrl || !emailApiSecret) return false;
+
+  try {
+    const response = await fetch(emailServiceUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-secret': emailApiSecret,
+      },
+      body: JSON.stringify({
+        to: options.to,
+        subject: options.subject,
+        text: options.text,
+        html: options.html,
+      }),
+    });
+
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.success) {
+      console.error(
+        `[Email Error:VercelRelay ${response.status}] To: ${options.to} (${options.subject}):`,
+        data?.message || response.statusText
+      );
+      return false;
+    }
+
+    console.log(
+      `[Email Sent:VercelRelay] To: ${options.to} | Subject: ${options.subject} | MessageId: ${data?.messageId || 'ok'}`
+    );
+    return true;
+  } catch (error: any) {
+    console.error(
+      `[Email Error:VercelRelay] Failed to reach ${emailServiceUrl} for ${options.to}:`,
+      error?.message || error
+    );
+    return false;
+  }
+};
+
 export const verifyMailConnection = async (): Promise<{
-  provider: 'smtp';
+  provider: 'vercel-smtp-relay' | 'smtp';
+  hasEmailServiceUrl: boolean;
+  hasEmailApiSecret: boolean;
   hasSmtpUser: boolean;
   hasSmtpPassword: boolean;
   smtpHost: string;
@@ -58,9 +109,26 @@ export const verifyMailConnection = async (): Promise<{
   portUsed?: number;
   error?: string;
 }> => {
+  if (emailServiceUrl && emailApiSecret) {
+    return {
+      provider: 'vercel-smtp-relay',
+      hasEmailServiceUrl: true,
+      hasEmailApiSecret: true,
+      hasSmtpUser: Boolean(smtpUser),
+      hasSmtpPassword: Boolean(smtpPass),
+      smtpHost,
+      primaryPort: 443,
+      fallbackPort: 443,
+      ok: true,
+      portUsed: 443,
+    };
+  }
+
   if (!smtpUser || !smtpPass) {
     return {
       provider: 'smtp',
+      hasEmailServiceUrl: Boolean(emailServiceUrl),
+      hasEmailApiSecret: Boolean(emailApiSecret),
       hasSmtpUser: Boolean(smtpUser),
       hasSmtpPassword: Boolean(smtpPass),
       smtpHost,
@@ -75,6 +143,8 @@ export const verifyMailConnection = async (): Promise<{
     await transporter.verify();
     return {
       provider: 'smtp',
+      hasEmailServiceUrl: Boolean(emailServiceUrl),
+      hasEmailApiSecret: Boolean(emailApiSecret),
       hasSmtpUser: true,
       hasSmtpPassword: true,
       smtpHost,
@@ -89,6 +159,8 @@ export const verifyMailConnection = async (): Promise<{
         await fallbackTransporter.verify();
         return {
           provider: 'smtp',
+          hasEmailServiceUrl: Boolean(emailServiceUrl),
+          hasEmailApiSecret: Boolean(emailApiSecret),
           hasSmtpUser: true,
           hasSmtpPassword: true,
           smtpHost,
@@ -100,6 +172,8 @@ export const verifyMailConnection = async (): Promise<{
       } catch (fallbackErr: any) {
         return {
           provider: 'smtp',
+          hasEmailServiceUrl: Boolean(emailServiceUrl),
+          hasEmailApiSecret: Boolean(emailApiSecret),
           hasSmtpUser: true,
           hasSmtpPassword: true,
           smtpHost,
@@ -112,6 +186,8 @@ export const verifyMailConnection = async (): Promise<{
     }
     return {
       provider: 'smtp',
+      hasEmailServiceUrl: Boolean(emailServiceUrl),
+      hasEmailApiSecret: Boolean(emailApiSecret),
       hasSmtpUser: true,
       hasSmtpPassword: true,
       smtpHost,
@@ -129,9 +205,16 @@ export const sendEmail = async (options: {
   text?: string;
   html?: string;
 }): Promise<boolean> => {
+  // 1. Prefer Vercel /api/send-email SMTP Relay when configured (works on Render Free Tier)
+  if (emailServiceUrl && emailApiSecret) {
+    const sent = await sendViaVercelRelay(options);
+    if (sent) return true;
+  }
+
+  // 2. Direct SMTP fallback (for local development or paid hosting)
   if (!smtpUser || !smtpPass) {
     console.warn(
-      `[Email Skipped - ${!smtpUser ? 'SMTP_USER' : 'SMTP_PASSWORD'} missing] To: ${options.to} | Subject: ${options.subject}`
+      `[Email Skipped - Set EMAIL_SERVICE_URL + EMAIL_API_SECRET or SMTP credentials] To: ${options.to} | Subject: ${options.subject}`
     );
     return false;
   }
