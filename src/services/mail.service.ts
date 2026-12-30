@@ -922,7 +922,7 @@ export async function sendContactEnquiryEmails(params: {
 }
 
 // ============================================================================
-// 8. STITCHING SERVICES BOOKING EMAILS (Admin Alert + Customer Confirmation)
+// 8. STITCHING SERVICES BOOKING EMAIL (Admin Alert Only)
 // ============================================================================
 export async function sendStitchingBookingEmails(params: {
   orderNumber: string;
@@ -954,19 +954,19 @@ export async function sendStitchingBookingEmails(params: {
   const safeCharge = Number(params.stitchingCharge || 0).toLocaleString('en-IN');
   const safeNotes = params.notes ? escapeHtml(params.notes).replace(/\n/g, '<br/>') : '';
 
-  // 1. Pretty Admin Stitching Order Email
+  // Pretty Admin Stitching Request Alert Email (Admin Only — no customer email on form submit)
   const adminHtml = getEmailShell(
-    `New Stitching Booking #${params.orderNumber}`,
+    `New Stitching Request #${params.orderNumber}`,
     `
       <div style="text-align: center; margin-bottom: 22px;">
         <span style="display: inline-block; padding: 6px 18px; border-radius: 999px; background-color: #F3E8FF; border: 1px solid #C084FC; color: #6B21A8; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;">
-          ✂️ New Bespoke Stitching Booking
+          ✂️ New Website Stitching Request (Pending Approval)
         </span>
         <h2 style="font-family: 'Georgia', serif; font-size: 22px; color: #2E0752; margin: 12px 0 4px 0;">
           ${safeCategory}
         </h2>
         <p style="margin: 0; font-size: 13px; color: #6B21A8; font-weight: 700;">
-          Order #${safeOrderNo} &bull; Measurement ID: ${safeMeasCode}
+          Request #${safeOrderNo} &bull; Measurement ID: ${safeMeasCode}
         </p>
       </div>
 
@@ -1000,69 +1000,10 @@ export async function sendStitchingBookingEmails(params: {
     `
   );
 
-  const tasks: Promise<boolean>[] = [
-    sendEmail({
-      to: adminEmail,
-      subject: sanitizeHeader(`✂️ [New Stitching Booking ${params.orderNumber}] ${params.customerName} — ${params.categoryName}`),
-      text: `New Stitching Booking #${params.orderNumber}\nCustomer: ${params.customerName} (${params.customerPhone})\nService: ${params.categoryName}\nMeasurements: ${params.measurementSummary}\nSpecs: ${params.specifications}\nCharge: ₹${params.stitchingCharge}`,
-      html: adminHtml,
-    }),
-  ];
-
-  // 2. Pretty Customer Confirmation Email (if customer provided a real email)
-  if (
-    params.customerEmail &&
-    params.customerEmail.toLowerCase() !== 'stitching@nalmarafashion.com' &&
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(params.customerEmail)
-  ) {
-    const customerHtml = getEmailShell(
-      `Stitching Booking Confirmed #${params.orderNumber}`,
-      `
-        <div style="text-align: center; margin-bottom: 22px;">
-          <span style="display: inline-block; padding: 6px 18px; border-radius: 999px; background-color: #ECFDF5; border: 1px solid #6EE7B7; color: #065F46; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;">
-            ✓ Bespoke Stitching Request Confirmed
-          </span>
-          <h2 style="font-family: 'Georgia', serif; font-size: 22px; color: #2E0752; margin: 12px 0 4px 0;">
-            Thank You, ${safeName}! ✂️
-          </h2>
-          <p style="margin: 0; font-size: 13px; color: #6B21A8; font-weight: 700;">
-            Booking ID: #${safeOrderNo} &bull; Measurement Code: ${safeMeasCode}
-          </p>
-        </div>
-
-        <p style="font-size: 14px; line-height: 1.7; color: #3A2242; margin-bottom: 18px;">
-          Our master tailors at <strong>NALMARA FASHION, Thoothukudi</strong> have received your custom stitching request for <strong>${safeCategory}</strong>. We will contact you shortly on <strong>${safePhone}</strong> to confirm fabric &amp; fitting details.
-        </p>
-
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #FAF5FF; border: 1px solid #DFB24D; border-radius: 12px; margin-bottom: 20px;">
-          <tr>
-            <td style="padding: 16px 18px; font-size: 13.5px; line-height: 1.75; color: #240A3A;">
-              <p style="margin: 0 0 4px 0;"><strong>Service:</strong> ${safeCategory}</p>
-              <p style="margin: 0 0 4px 0;"><strong>Specifications:</strong> ${safeSpecs}</p>
-              <p style="margin: 0 0 4px 0;"><strong>Measurements:</strong> ${safeMeas}</p>
-              <p style="margin: 0 0 4px 0;"><strong>Estimated Dispatch:</strong> ${safeDispatch}</p>
-              <p style="margin: 0;"><strong>Estimated Charge:</strong> <strong style="color: #6B21A8;">₹${safeCharge}</strong></p>
-            </td>
-          </tr>
-        </table>
-
-        <div style="text-align: center; margin-top: 20px;">
-          <a href="${SITE_URL}/stitching-services" style="display: inline-block; background: linear-gradient(135deg, #4C1D95 0%, #7E22CE 100%); color: #FFF3D1; text-decoration: none; font-size: 12.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; padding: 13px 30px; border-radius: 999px; border: 1px solid #DFB24D;">
-            View Stitching Services →
-          </a>
-        </div>
-      `
-    );
-
-    tasks.push(
-      sendEmail({
-        to: params.customerEmail,
-        subject: sanitizeHeader(`✂️ Stitching Booking Confirmed (#${params.orderNumber}) — NALMARA FASHION`),
-        text: `Thank you ${params.customerName}! Your stitching booking #${params.orderNumber} for ${params.categoryName} has been received. Estimated dispatch: ${params.estimatedDispatchDate}. Stitching Desk: ${STORE_STITCHING_PHONE}`,
-        html: customerHtml,
-      })
-    );
-  }
-
-  await Promise.allSettled(tasks);
+  await sendEmail({
+    to: adminEmail,
+    subject: sanitizeHeader(`✂️ [New Stitching Request ${params.orderNumber}] ${params.customerName} — ${params.categoryName}`),
+    text: `New Website Stitching Request #${params.orderNumber} (Pending Approval)\nCustomer: ${params.customerName} (${params.customerPhone})\nService: ${params.categoryName}\nMeasurements: ${params.measurementSummary}\nSpecs: ${params.specifications}\nCharge: ₹${params.stitchingCharge}`,
+    html: adminHtml,
+  });
 }

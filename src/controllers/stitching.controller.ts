@@ -297,43 +297,167 @@ export const getStitchingOrders = async (
 ): Promise<void> => {
   try {
     const { search, status, category, priority } = req.query;
-    const query: any = {};
-    const unbilledFilter = {
-      $or: [
-        { posInvoiceNumber: { $exists: false } },
-        { posInvoiceNumber: '' },
-        { posInvoiceNumber: null },
-      ],
-    };
+    const andFilters: any[] = [
+      {
+        $or: [
+          { posInvoiceNumber: { $exists: false } },
+          { posInvoiceNumber: '' },
+          { posInvoiceNumber: null },
+        ],
+      },
+      // Only show Accepted / Boutique orders in Stitching & Dispatch (Pending/Rejected website requests live on Website Requests page)
+      {
+        approvalStatus: { $nin: ['Pending', 'Rejected'] },
+      },
+    ];
 
     if (status && status !== 'all') {
-      query.status = status;
+      andFilters.push({ status });
     }
     if (category) {
-      query.categorySlug = category;
+      andFilters.push({ categorySlug: category });
     }
     if (priority && priority !== 'all') {
-      query.priority = priority;
+      andFilters.push({ priority });
     }
     if (search) {
       const q = escapeRegex(String(search).trim());
-      query.$and = [
-        unbilledFilter,
-        {
-          $or: [
-            { customerName: { $regex: q, $options: 'i' } },
-            { customerPhone: { $regex: q, $options: 'i' } },
-            { stitchingOrderNumber: { $regex: q, $options: 'i' } },
-            { trackingNumber: { $regex: q, $options: 'i' } },
-          ],
-        },
-      ];
-    } else {
-      query.$or = unbilledFilter.$or;
+      andFilters.push({
+        $or: [
+          { customerName: { $regex: q, $options: 'i' } },
+          { customerPhone: { $regex: q, $options: 'i' } },
+          { stitchingOrderNumber: { $regex: q, $options: 'i' } },
+          { trackingNumber: { $regex: q, $options: 'i' } },
+        ],
+      });
     }
 
-    const orders = await StitchingOrder.find(query).sort({ createdAt: -1 });
+    const orders = await StitchingOrder.find({ $and: andFilters }).sort({ createdAt: -1 });
     sendSuccess(res, 'Stitching dispatch orders fetched successfully', orders);
+  } catch (error) {
+    next(error);
+  }
+};
+
+// =========================================================================
+// 3B. WEBSITE STITCHING REQUESTS (PENDING / ACCEPTED / REJECTED)
+// =========================================================================
+export const getWebsiteStitchingRequests = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { approvalStatus, search } = req.query;
+    const baseWebsiteFilter = {
+      $or: [
+        { source: 'website' },
+        { approvalStatus: { $in: ['Pending', 'Rejected'] } },
+      ],
+    };
+
+    const andFilters: any[] = [baseWebsiteFilter];
+
+    if (
+      approvalStatus &&
+      approvalStatus !== 'all' &&
+      ['Pending', 'Accepted', 'Rejected'].includes(String(approvalStatus))
+    ) {
+      andFilters.push({ approvalStatus: String(approvalStatus) });
+    }
+
+    if (search && typeof search === 'string' && search.trim()) {
+      const q = escapeRegex(search.trim());
+      andFilters.push({
+        $or: [
+          { customerName: { $regex: q, $options: 'i' } },
+          { customerPhone: { $regex: q, $options: 'i' } },
+          { stitchingOrderNumber: { $regex: q, $options: 'i' } },
+          { categoryName: { $regex: q, $options: 'i' } },
+        ],
+      });
+    }
+
+    const [requests, allWebsite] = await Promise.all([
+      StitchingOrder.find({ $and: andFilters }).sort({ createdAt: -1 }),
+      StitchingOrder.find(baseWebsiteFilter, { approvalStatus: 1 }).lean(),
+    ]);
+
+    const counts = {
+      total: allWebsite.length,
+      Pending: 0,
+      Accepted: 0,
+      Rejected: 0,
+    };
+    for (const item of allWebsite) {
+      const st = item.approvalStatus || 'Accepted';
+      if (st === 'Pending') counts.Pending += 1;
+      else if (st === 'Rejected') counts.Rejected += 1;
+      else counts.Accepted += 1;
+    }
+
+    sendSuccess(res, 'Website stitching requests fetched successfully', {
+      requests,
+      counts,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const decideWebsiteStitchingRequest = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const decision = String(req.body?.decision || '').trim();
+    const rejectionReason = String(req.body?.rejectionReason || '').trim();
+
+    if (!['Pending', 'Accepted', 'Rejected'].includes(decision)) {
+      sendError(res, 'Invalid decision. Must be Accepted, Rejected, or Pending.', 400);
+      return;
+    }
+
+    const existing = await StitchingOrder.findById(id);
+    if (!existing) {
+      sendError(res, 'Website stitching request not found', 404);
+      return;
+    }
+
+    const updates: Record<string, any> = {
+      approvalStatus: decision,
+      source: existing.source || 'website',
+    };
+
+    if (decision === 'Accepted') {
+      updates.approvedAt = new Date();
+      updates.rejectionReason = '';
+      if (!existing.status) {
+        updates.status = 'Order Confirmed';
+      }
+    } else if (decision === 'Rejected') {
+      updates.rejectedAt = new Date();
+      updates.rejectionReason = rejectionReason;
+    } else {
+      updates.rejectionReason = '';
+    }
+
+    const updated = await StitchingOrder.findByIdAndUpdate(
+      id,
+      { $set: updates },
+      { new: true }
+    );
+
+    const msg =
+      decision === 'Accepted'
+        ? `Request ${existing.stitchingOrderNumber} accepted and moved to Stitching & Dispatch`
+        : decision === 'Rejected'
+        ? `Request ${existing.stitchingOrderNumber} marked as Rejected`
+        : `Request ${existing.stitchingOrderNumber} restored to Pending`;
+
+    sendSuccess(res, msg, updated);
   } catch (error) {
     next(error);
   }
@@ -480,6 +604,8 @@ export const createStitchingOrder = async (
       trackingNumber: safeDeliveryMode === 'Delivery' ? trackingNumber || '' : '',
       referenceImages: normalizeReferenceImages(referenceImages),
       notes,
+      source: 'boutique',
+      approvalStatus: 'Accepted',
     });
 
     sendSuccess(res, 'Stitching order created successfully', created, 201);
@@ -677,6 +803,8 @@ export const bookStitchingService = async (
       advancePaid: 0,
       balanceDue: charge,
       notes: notes || '',
+      source: 'website',
+      approvalStatus: 'Pending',
     });
 
     // 5. Send pretty royal purple notification emails to Admin & Customer

@@ -41,6 +41,11 @@ export interface IStitchingOrder extends Document {
   posInvoiceNumber?: string;
   posBilledAt?: Date;
   notes?: string;
+  source?: 'boutique' | 'website';
+  approvalStatus?: 'Pending' | 'Accepted' | 'Rejected';
+  rejectionReason?: string;
+  approvedAt?: Date;
+  rejectedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -106,6 +111,21 @@ const StitchingOrderSchema = new Schema<IStitchingOrder>(
     posInvoiceNumber: { type: String, default: '', index: true },
     posBilledAt: { type: Date },
     notes: { type: String, default: '' },
+    source: {
+      type: String,
+      enum: ['boutique', 'website'],
+      default: 'boutique',
+      index: true,
+    },
+    approvalStatus: {
+      type: String,
+      enum: ['Pending', 'Accepted', 'Rejected'],
+      default: 'Accepted',
+      index: true,
+    },
+    rejectionReason: { type: String, default: '' },
+    approvedAt: { type: Date },
+    rejectedAt: { type: Date },
   },
   { timestamps: true }
 );

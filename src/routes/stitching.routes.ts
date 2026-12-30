@@ -9,6 +9,8 @@ import {
   updateStitchingMeasurement,
   deleteStitchingMeasurement,
   getStitchingOrders,
+  getWebsiteStitchingRequests,
+  decideWebsiteStitchingRequest,
   createStitchingOrder,
   updateStitchingOrder,
   deleteStitchingOrder,
@@ -43,6 +45,8 @@ router.delete('/measurements/:id', authenticate, requireRoles('admin', 'manager'
 
 // Dispatch Order Routes
 router.get('/dispatch-orders', authenticate, requireRoles('admin', 'manager', 'tailor', 'cashier'), getStitchingOrders);
+router.get('/website-requests', authenticate, requireRoles('admin', 'manager', 'tailor'), getWebsiteStitchingRequests);
+router.patch('/website-requests/:id/decision', authenticate, requireRoles('admin', 'manager', 'tailor'), decideWebsiteStitchingRequest);
 router.post('/dispatch-orders', authenticate, requireRoles('admin', 'manager', 'tailor'), createStitchingOrder);
 router.put('/dispatch-orders/:id', authenticate, requireRoles('admin', 'manager', 'tailor'), updateStitchingOrder);
 router.delete('/dispatch-orders/:id', authenticate, requireRoles('admin', 'manager', 'tailor', 'cashier'), deleteStitchingOrder);
