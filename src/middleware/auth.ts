@@ -14,23 +14,42 @@ export const authenticate = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    let token: string | undefined;
-
-    // Check cookie
+    // Collect candidate tokens: prioritize explicit Authorization Bearer header
+    // over shared subdomain cookie so a stale/cross-subdomain cookie never overrides a fresh login.
+    const candidateTokens: string[] = [];
+    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
+      const bearer = req.headers.authorization.split(' ')[1]?.trim();
+      if (bearer && bearer !== 'null' && bearer !== 'undefined') {
+        candidateTokens.push(bearer);
+      }
+    }
     if (req.cookies && req.cookies.token) {
-      token = req.cookies.token;
-    }
-    // Check Authorization header
-    else if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
-      token = req.headers.authorization.split(' ')[1];
+      const cookieTok = String(req.cookies.token).trim();
+      if (cookieTok && !candidateTokens.includes(cookieTok)) {
+        candidateTokens.push(cookieTok);
+      }
     }
 
-    if (!token) {
+    if (candidateTokens.length === 0) {
       sendError(res, 'Authentication required. Please log in.', 401);
       return;
     }
 
-    const payload = verifyAccessToken(token);
+    let payload: TokenPayload | null = null;
+    for (const candidate of candidateTokens) {
+      try {
+        payload = verifyAccessToken(candidate);
+        break;
+      } catch {
+        // Try next candidate token
+      }
+    }
+
+    if (!payload) {
+      sendError(res, 'Invalid or expired token. Please log in again.', 401);
+      return;
+    }
+
     const user = await User.findById(payload.userId);
 
     if (!user) {
@@ -66,19 +85,31 @@ export const optionalAuth = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    let token: string | undefined;
+    const candidateTokens: string[] = [];
+    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
+      const bearer = req.headers.authorization.split(' ')[1]?.trim();
+      if (bearer && bearer !== 'null' && bearer !== 'undefined') {
+        candidateTokens.push(bearer);
+      }
+    }
     if (req.cookies && req.cookies.token) {
-      token = req.cookies.token;
-    } else if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
-      token = req.headers.authorization.split(' ')[1];
+      const cookieTok = String(req.cookies.token).trim();
+      if (cookieTok && !candidateTokens.includes(cookieTok)) {
+        candidateTokens.push(cookieTok);
+      }
     }
 
-    if (token) {
-      const payload = verifyAccessToken(token);
-      const user = await User.findById(payload.userId);
-      if (user) {
-        req.user = user;
-        req.tokenPayload = payload;
+    for (const candidate of candidateTokens) {
+      try {
+        const payload = verifyAccessToken(candidate);
+        const user = await User.findById(payload.userId);
+        if (user && user.isActive !== false) {
+          req.user = user;
+          req.tokenPayload = payload;
+          break;
+        }
+      } catch {
+        // Try next candidate
       }
     }
   } catch (error) {

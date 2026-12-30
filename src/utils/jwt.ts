@@ -56,6 +56,14 @@ export const setAuthCookies = (res: Response, accessToken: string, refreshToken?
 };
 
 export const clearAuthCookies = (res: Response): void => {
-  res.clearCookie('token', getCookieOptions());
-  res.clearCookie('refreshToken', getCookieOptions());
+  const opts = getCookieOptions();
+  res.clearCookie('token', opts);
+  res.clearCookie('refreshToken', opts);
+  // Also clear any legacy host-only cookies without domain attribute
+  if (opts.domain) {
+    const hostOnly = { ...opts };
+    delete (hostOnly as any).domain;
+    res.clearCookie('token', hostOnly);
+    res.clearCookie('refreshToken', hostOnly);
+  }
 };
