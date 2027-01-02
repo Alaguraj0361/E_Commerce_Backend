@@ -172,6 +172,7 @@ export const createBill = async (
       amountReceived,
       paymentStatus,
       notes,
+      additionalInformation,
       replaceInvoiceId,
     } = req.body;
 
@@ -412,6 +413,8 @@ export const createBill = async (
       changeDue,
       paymentStatus: safeStatus,
       notes: typeof notes === 'string' ? notes.trim() : '',
+      additionalInformation:
+        typeof additionalInformation === 'string' ? additionalInformation.trim().slice(0, 1000) : '',
     };
 
     const isStitchingBill = Boolean(

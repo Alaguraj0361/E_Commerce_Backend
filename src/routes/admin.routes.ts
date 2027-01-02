@@ -12,11 +12,13 @@ import {
   getMailHealth,
   sendAdminTestEmail,
 } from '../controllers/admin.controller.js';
+import { getExecutiveReports } from '../controllers/reports.controller.js';
 import { authenticate, requireAdmin, requireRoles } from '../middleware/auth.js';
 
 const router = Router();
 
 router.get('/analytics', authenticate, requireRoles('admin', 'manager'), getDashboardStats);
+router.get('/reports', authenticate, requireRoles('admin', 'manager'), getExecutiveReports);
 router.get('/mail-health', authenticate, requireRoles('admin', 'manager'), getMailHealth);
 router.post('/mail-test', authenticate, requireRoles('admin', 'manager'), sendAdminTestEmail);
 router.get('/profit-report', authenticate, requireRoles('admin', 'manager'), getProfitReport);

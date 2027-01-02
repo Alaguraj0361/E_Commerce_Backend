@@ -45,6 +45,7 @@ export interface IBill extends Document {
   changeDue: number;
   paymentStatus: BillPaymentStatus;
   notes?: string;
+  additionalInformation?: string;
   cashier: mongoose.Types.ObjectId;
   cashierName: string;
   cashierRole: UserRole;
@@ -237,6 +238,12 @@ const BillSchema = new Schema<IBill>(
       default: '',
       trim: true,
       maxlength: 500,
+    },
+    additionalInformation: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 1000,
     },
     cashier: {
       type: Schema.Types.ObjectId,
